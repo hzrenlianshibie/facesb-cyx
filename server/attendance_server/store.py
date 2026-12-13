@@ -89,6 +89,9 @@ class AttendanceStore:
             with conn:
                 conn.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}")
                 migrate(conn, self.schedule)
+                conn.execute("""CREATE TABLE IF NOT EXISTS member_invites (
+                    digest TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(device_id),
+                    expires_at TEXT NOT NULL)""")
 
     def register_device(self, device_id: str, token: str) -> None:
         with self.connect() as conn:
@@ -411,7 +414,32 @@ class AttendanceStore:
         if target.is_relative_to(self.photo_dir.resolve()) and target.is_file():
             target.unlink(missing_ok=True)
 
-    def enqueue_enroll_batch(self, device_id: str, user_id: str, photos: Sequence[bytes]) -> list[int]:
+    def issue_member_invite(self, device_id: str) -> str:
+        token = secrets.token_urlsafe(24)
+        with self.connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM devices WHERE device_id=? AND status='active'", (device_id,)).fetchone():
+                raise OperationError(404, "unknown_device")
+            conn.execute("DELETE FROM member_invites WHERE expires_at<=?", (now_text(),))
+            conn.execute("INSERT INTO member_invites VALUES (?,?,?)",
+                         (token_digest(token), device_id, utc_text(datetime.now(UTC) + timedelta(hours=24))))
+        return token
+
+    def member_invite_available(self, token: str) -> bool:
+        with self.connect() as conn:
+            return conn.execute(
+                "SELECT 1 FROM member_invites i JOIN devices d USING(device_id) "
+                "WHERE i.digest=? AND i.expires_at>? AND d.status='active'",
+                (token_digest(token), now_text()),
+            ).fetchone() is not None
+
+    def enroll_invited_member(self, token: str, name: str, photo: bytes) -> str:
+        user_id = f"m-{secrets.token_hex(12)}"
+        self.enqueue_enroll_batch("", user_id, [photo], invitation=(token, name))
+        return user_id
+
+    def enqueue_enroll_batch(self, device_id: str, user_id: str, photos: Sequence[bytes],
+                             *, invitation: tuple[str, str] | None = None) -> list[int]:
         if not 1 <= len(photos) <= MAX_ENROLL_PHOTOS:
             raise OperationError(422, f"请上传 1 至 {MAX_ENROLL_PHOTOS} 张人脸照片。")
         jpegs = [self.normalize_enroll_photo(raw) for raw in photos]
@@ -420,6 +448,18 @@ class AttendanceStore:
         try:
             with self.connect() as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
+                if invitation is not None:
+                    token, name = invitation
+                    invite = conn.execute(
+                        "DELETE FROM member_invites WHERE digest=? AND expires_at>? RETURNING device_id",
+                        (token_digest(token), now_text()),
+                    ).fetchone()
+                    if invite is None:
+                        raise OperationError(410, "invite_expired")
+                    device_id = invite["device_id"]
+                    if not conn.execute("SELECT 1 FROM devices WHERE device_id=? AND status='active'", (device_id,)).fetchone():
+                        raise OperationError(410, "invite_device_unavailable")
+                    conn.execute("INSERT INTO members(user_id,name,spoken_name) VALUES (?,?,?)", (user_id, name, name))
                 member = conn.execute("SELECT active FROM members WHERE user_id=?", (user_id,)).fetchone()
                 if not member or not member["active"]:
                     raise OperationError(422, "active_member_required")

@@ -68,7 +68,7 @@ def main():
         "0x20000 attendance_terminal.bin\n0x720000 xiaole.dat\n0xc20000 espdl_models/human_face_feat.espdl\n",
         encoding="ascii",
     )
-    shutil.copyfile(firmware.parent / "整合固件烧录与验收.md", output / "README.md")
+    shutil.copyfile(firmware.parent / "README_老师使用与部署指南.md", output / "README.md")
     shutil.copyfile(firmware / "verify-camera-package.py", output / "verify.py")
     manifest = {
         "format": 1, "created_utc": datetime.now(timezone.utc).isoformat(), "target": "esp32s3",

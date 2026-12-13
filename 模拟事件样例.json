@@ -1,0 +1,40 @@
+{
+  "events": [
+    {
+      "event_id": "handoff-sim-synced-01",
+      "device_id": "SIM-91",
+      "user_id": "DEMO-01",
+      "occurred_at": "2026-12-06T01:00:00Z",
+      "uptime_ms": 30000,
+      "time_state": "synced",
+      "type": "attendance"
+    },
+    {
+      "event_id": "handoff-sim-backfilled-02",
+      "device_id": "SIM-91",
+      "user_id": "DEMO-02",
+      "occurred_at": "2026-12-06T01:00:05Z",
+      "uptime_ms": 35000,
+      "time_state": "backfilled",
+      "type": "attendance"
+    },
+    {
+      "event_id": "handoff-sim-untrusted-03",
+      "device_id": "SIM-91",
+      "user_id": "DEMO-03",
+      "occurred_at": null,
+      "uptime_ms": 40000,
+      "time_state": "untrusted",
+      "type": "attendance"
+    },
+    {
+      "event_id": "handoff-sim-unknown-04",
+      "device_id": "SIM-91",
+      "user_id": "DEMO-UNKNOWN",
+      "occurred_at": "2026-12-06T01:00:15Z",
+      "uptime_ms": 45000,
+      "time_state": "synced",
+      "type": "attendance"
+    }
+  ]
+}

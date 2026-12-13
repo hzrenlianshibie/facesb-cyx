@@ -18,6 +18,13 @@ config ATTENDANCE_CAMERA_FEEDBACK
     depends on ATTENDANCE_CAMERA_TRIAL && LIBC_NEWLIB
     default n
 
+config ATTENDANCE_SETUP_AP_PASSWORD
+    string "Private Wi-Fi password for phone setup"
+    depends on ATTENDANCE_CAMERA_TRIAL
+    default ""
+    help
+        Set a private 12 to 63 character WPA2 passphrase. Empty disables the setup hotspot.
+
 if ATTENDANCE_INTEGRATION_DEMO || ATTENDANCE_CAMERA_TRIAL
     orsource "../step9-preflight/main/Kconfig.projbuild"
 endif

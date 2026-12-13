@@ -79,6 +79,17 @@ def create_app(settings: Settings) -> FastAPI:
     def app_url(path: str) -> str:
         return f"{settings.root_path}{path}" if settings.root_path else path
 
+    @app.middleware("http")
+    async def limit_member_upload(request: Request, call_next):
+        path = request.scope["path"].removeprefix(settings.root_path)
+        if request.method == "POST" and path.startswith("/enroll/"):
+            length = request.headers.get("content-length", "")
+            if not length.isascii() or not length.isdecimal() or len(length) > 8:
+                return JSONResponse({"detail": "需要固定的上传长度。"}, status_code=411)
+            if int(length) > 10 * 1024 * 1024 + 4096:
+                return JSONResponse({"detail": "照片不能超过 10 MB。"}, status_code=413)
+        return await call_next(request)
+
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
@@ -89,6 +100,39 @@ def create_app(settings: Settings) -> FastAPI:
             context={"demo": settings.demo, "csrf": csrf_token(request), **context},
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.post("/members/invite", dependencies=[Depends(require_admin)])
+    def create_member_invite(request: Request, csrf: Annotated[str, Form()],
+                             device_id: Annotated[Identifier, Form()]):
+        check_csrf(request, csrf)
+        try:
+            token = store.issue_member_invite(device_id)
+        except OperationError as exc:
+            return render(request, "member_invite.html", status=exc.status, error="请先绑定并启用一台终端。")
+        return render(request, "member_invite.html", invite_path=app_url("/enroll/" + token))
+
+    @app.get("/enroll/{token}", response_class=HTMLResponse)
+    def member_enroll_page(request: Request, token: str):
+        available = store.member_invite_available(token)
+        return render(request, "member_enroll.html", status=200 if available else 410, available=available)
+
+    @app.post("/enroll/{token}", response_class=HTMLResponse)
+    async def member_enroll(request: Request, token: str, csrf: Annotated[str, Form()],
+                            name: Annotated[str, Form(max_length=80)], photo: Annotated[UploadFile, File()]):
+        check_csrf(request, csrf)
+        if not store.member_invite_available(token):
+            return render(request, "member_enroll.html", status=410, available=False)
+        name = name.strip()
+        if not name:
+            return render(request, "member_enroll.html", status=422, available=True, error="请输入姓名。")
+        try:
+            raw = await photo.read(10 * 1024 * 1024 + 1)
+            user_id = store.enroll_invited_member(token, name, raw)
+        except OperationError as exc:
+            available = exc.status != 410
+            return render(request, "member_enroll.html", status=exc.status, available=available,
+                          error="请上传有效照片，且文件不超过 10 MB。" if available else "")
+        return render(request, "member_enroll.html", submitted_id=user_id)
 
     def authenticated_device(auth: BearerCredentials) -> str:
         device_id = store.verify_device(auth.credentials) if auth else None
@@ -154,10 +198,12 @@ def create_app(settings: Settings) -> FastAPI:
 
     def member_page(request: Request, *, selected=None, editing=False, error=None, saved=False,
                     enrolled: str = "", enrolled_count: int = 0, status=200):
-        enroll_devices = [d["device_id"] for d in store.devices() if d["status"] in ("active", "pending")]
+        devices = store.devices()
+        enroll_devices = [d["device_id"] for d in devices if d["status"] in ("active", "pending")]
         return render(request, "members.html", active_page="members", members=store.list_members(),
                       selected=selected, editing=editing, error=error, saved=saved,
-                      enrolled=enrolled, enrolled_count=enrolled_count, enroll_devices=enroll_devices, status=status)
+                      enrolled=enrolled, enrolled_count=enrolled_count, enroll_devices=enroll_devices,
+                      invite_devices=[d["device_id"] for d in devices if d["status"] == "active"], status=status)
 
     @app.get("/members", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
     def members(request: Request, edit: Identifier | None = None, saved: bool = False,

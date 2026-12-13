@@ -125,6 +125,7 @@ def main():
     parser.add_argument("--idf-python", type=Path)
     parser.add_argument("--tts-root", type=Path, default=Path(os.getenv("ATTENDANCE_TTS_ROOT", "E:/Develop/esp32-attendance-voice-check/esp-sr-tts")))
     parser.add_argument("--network-config", type=Path, help="Local Kconfig file containing only network settings")
+    parser.add_argument("--setup-password-file", type=Path, help="Private file containing this board's setup hotspot passphrase")
     parser.add_argument("--output", type=Path, help="New package directory; existing releases are preserved")
     parser.add_argument("--component-cache", type=Path, help="Optional existing managed_components directory to seed a fresh build")
     args = parser.parse_args()
@@ -134,6 +135,10 @@ def main():
     if work == FIRMWARE or work.is_relative_to(FIRMWARE) or FIRMWARE.is_relative_to(work):
         raise ValueError("Keep the build directory separate from the source project")
     network = read_network(args.network_config)
+    setup_password = args.setup_password_file.read_text(encoding="utf-8-sig").rstrip("\r\n") if args.setup_password_file else ""
+    if args.setup_password_file and (not 12 <= len(setup_password) <= 63
+                                     or not all(" " <= char <= "~" for char in setup_password)):
+        raise ValueError("Use a private setup passphrase of 12 to 63 printable ASCII characters")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     mode = "local-network" if args.network_config else "offline"
     output = (args.output or FIRMWARE / "release" / f"camera-mfn-{mode}-{stamp}").resolve()
@@ -153,6 +158,7 @@ def main():
     print("[2/5] Building ESP32-S3 camera firmware", flush=True)
     config = work / "sdkconfig.camera.build.defaults"
     config.write_text("CONFIG_ATTENDANCE_CAMERA_TRIAL=y\nCONFIG_ATTENDANCE_CAMERA_FEEDBACK=y\n"
+                      + f"CONFIG_ATTENDANCE_SETUP_AP_PASSWORD={json.dumps(setup_password)}\n"
                       + "".join(f"CONFIG_ATTENDANCE_STEP9_{key}={json.dumps(value, ensure_ascii=False)}\n" for key, value in network.items()), encoding="utf-8")
     # Regenerate the network config on every invocation, including a switch back to offline.
     generated = work / f"sdkconfig.camera.{mode}.generated"

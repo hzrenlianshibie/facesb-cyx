@@ -2,9 +2,11 @@
 #include "wifi_profile_record.hpp"
 
 #include <cstring>
+#include <cstdio>
 #include <utility>
 
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_wifi.h"
 #include "nvs.h"
 
@@ -122,13 +124,16 @@ bool EspWifiStation::start_station(const WifiProfile &profile)
     std::memcpy(config.sta.ssid, profile.ssid.data(), profile.ssid.size());
     std::memcpy(config.sta.password, profile.password.data(), profile.password.size());
     config.sta.threshold.authmode = profile.password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
+    if (setup_ap_enabled_ && !checked(esp_wifi_set_mode(WIFI_MODE_APSTA), "Enable setup station")) {
+        return false;
+    }
     return checked(esp_wifi_set_config(WIFI_IF_STA, &config), "Wi-Fi configure station")
         && checked(esp_wifi_start(), "Wi-Fi start station");
 }
 
 void EspWifiStation::request_stop()
 {
-    const auto result = esp_wifi_stop();
+    const auto result = setup_ap_enabled_ ? esp_wifi_set_mode(WIFI_MODE_AP) : esp_wifi_stop();
     stop_pending_ = false;
     if (result == ESP_OK) {
         phase_ = Phase::stopping;
@@ -138,6 +143,47 @@ void EspWifiStation::request_stop()
         checked(result, "Wi-Fi stop station");
         stop_pending_ = true;
     }
+}
+
+bool EspWifiStation::open_setup_ap(const char *password)
+{
+    const auto size = std::strlen(password);
+    if (size < 12 || size > 63 || !initialize() || phase_ == Phase::stopping) {
+        return false;
+    }
+    if (!setup_ap_) {
+        setup_ap_ = esp_netif_create_default_wifi_ap();
+    }
+    std::uint8_t mac[6]{};
+    if (!setup_ap_ || esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP) != ESP_OK) {
+        return false;
+    }
+    wifi_config_t config{};
+    config.ap.ssid_len = std::snprintf(reinterpret_cast<char *>(config.ap.ssid), sizeof(config.ap.ssid),
+                                      "Attendance-91-%02X%02X", mac[4], mac[5]);
+    std::memcpy(config.ap.password, password, size);
+    config.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    config.ap.max_connection = 2;
+    const bool idle = phase_ == Phase::idle;
+    if (!checked(esp_wifi_set_mode(idle ? WIFI_MODE_AP : WIFI_MODE_APSTA), "Enable setup access point")
+        || !checked(esp_wifi_set_config(WIFI_IF_AP, &config), "Configure setup access point")
+        || !checked(esp_wifi_start(), "Start setup access point")) {
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        if (idle) esp_wifi_stop();
+        return false;
+    }
+    setup_ap_enabled_ = true;
+    return true;
+}
+
+void EspWifiStation::close_setup_ap()
+{
+    if (!setup_ap_enabled_) return;
+    setup_ap_enabled_ = false;
+    if (phase_ == Phase::idle || phase_ == Phase::stopping) {
+        esp_wifi_stop();
+    }
+    esp_wifi_set_mode(WIFI_MODE_STA);
 }
 
 void EspWifiStation::stop()

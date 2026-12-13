@@ -28,6 +28,8 @@ public:
     bool connect(const WifiProfile &profile, std::uint64_t attempt) override;
     void stop() override;
     void poll(DeviceSetup &setup, std::uint64_t now_ms);
+    bool open_setup_ap(const char *password);
+    void close_setup_ap();
 
 private:
     enum class Phase { idle, starting, connecting, online, stopping };
@@ -39,6 +41,8 @@ private:
     static void on_event(void *context, esp_event_base_t base, std::int32_t id, void *event_data);
 
     esp_netif_t *netif_ = nullptr;
+    esp_netif_t *setup_ap_ = nullptr;
+    bool setup_ap_enabled_ = false;
     bool initialization_attempted_ = false;
     bool initialized_ = false;
     Phase phase_ = Phase::idle;

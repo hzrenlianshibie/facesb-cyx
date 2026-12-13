@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}成员自助录入{% endblock %}
+{% block content %}
+<section class="panel form-grid">
+    <h1>成员自助录入</h1>
+    {% if submitted_id %}
+    <p role="status">资料已提交，请等待考勤终端完成录入。</p>
+    <p>成员编号 <code>{{ submitted_id }}</code></p>
+    {% elif available %}
+    <p>请填写自己的姓名，并选择一张清晰的单人正脸照片。</p>
+    {% if error %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
+    <form class="form-grid" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>姓名<input name="name" autocomplete="name" maxlength="80" required></label>
+        <label>正脸照片<input type="file" name="photo" accept="image/jpeg,image/png" required></label>
+        <button class="primary" type="submit">提交录入</button>
+    </form>
+    {% else %}
+    <p>此链接已使用、已过期或终端不可用。请向管理员领取新链接。</p>
+    {% endif %}
+</section>
+{% endblock %}
