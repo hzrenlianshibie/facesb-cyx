@@ -404,7 +404,7 @@ class AttendanceStore:
                 out = io.BytesIO()
                 img.save(out, format="JPEG", quality=88, progressive=False, optimize=False, subsampling=0)
                 return out.getvalue()
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
+        except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
             raise OperationError(422, "invalid_photo") from exc
 
     def _delete_photo_file(self, rel_name: str) -> None:

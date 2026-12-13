@@ -34,7 +34,8 @@ public:
 
 class MemberRoster final : public MemberRemovalStore, public FaceMemberLookup {
 public:
-    static constexpr std::size_t max_members = 17;
+    // The site has 17 members. Reserve two more slots for legacy demo identities.
+    static constexpr std::size_t max_members = 19;
     static constexpr std::size_t max_text_bytes = 64;
     static constexpr std::size_t max_encoded_bytes = 2 + max_members * (12 + 2 * max_text_bytes);
 

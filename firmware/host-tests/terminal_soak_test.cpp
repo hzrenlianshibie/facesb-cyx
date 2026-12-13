@@ -206,7 +206,7 @@ public:
           anchors(root), clock(anchors, boot), feedback(oracle), server(roster, progress, oracle),
           terminal(queue, roster, roster, faces, feedback, device_id, server, clock)
     {
-        require(roster.open() && roster.entries().size() == 17, "restart reloads all 17 persistent identities");
+        require(roster.open() && roster.entries().size() == 19, "restart reloads 17 members and both legacy demo records");
         std::size_t cursor = 0;
         require(progress.cursor(cursor), "restart reads durable upload cursor");
         Event event{};
@@ -242,6 +242,8 @@ void run(const std::filesystem::path &root)
         DiskRoster store(root / "roster.bin");
         MemberRoster roster(store);
         require(roster.open(), "initialize synthetic roster");
+        require(roster.add_identity({30, 530, "DEMO-01", "Demo one"})
+                    && roster.add_identity({31, 531, "DEMO-02", "Demo two"}), "preserve both legacy demo records");
         FaceFeatureFiles faces(roster, (root / "face-").string());
         for (std::uint32_t key = 1; key <= 17; ++key) {
             std::array<float, 17> feature{};

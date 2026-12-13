@@ -125,6 +125,9 @@ def create_app(settings: Settings) -> FastAPI:
         name = name.strip()
         if not name:
             return render(request, "member_enroll.html", status=422, available=True, error="请输入姓名。")
+        if len(name.encode("utf-8")) > 64 or any(ord(char) < 32 or ord(char) == 127 for char in name):
+            return render(request, "member_enroll.html", status=422, available=True,
+                          error="姓名过长或含控制字符，请使用 21 个汉字以内的姓名。")
         try:
             raw = await photo.read(10 * 1024 * 1024 + 1)
             user_id = store.enroll_invited_member(token, name, raw)
