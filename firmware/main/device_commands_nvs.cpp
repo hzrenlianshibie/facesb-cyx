@@ -1,8 +1,6 @@
 #include "device_commands_nvs.hpp"
 
 #include "nvs.h"
-#include "mbedtls/sha256.h"
-#include <array>
 #include <cstdio>
 
 namespace attendance {
@@ -14,10 +12,13 @@ void NvsCommandHistoryStorage::scope(std::string_view server, std::string_view d
 {
     if (server.empty()) return;
     const std::string identity = std::string(server) + '\n' + std::string(device_id);
-    std::array<unsigned char, 32> hash{};
-    mbedtls_sha256(reinterpret_cast<const unsigned char *>(identity.data()), identity.size(), hash.data(), 0);
-    char name[16] = "cmd";
-    for (std::size_t i = 0; i < 6; ++i) std::snprintf(name + 3 + i * 2, 3, "%02x", hash[i]);
+    // NVS namespaces allow just 15 characters. A stable 56-bit suffix distinguishes server/device pairs.
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (const unsigned char byte : identity) {
+        hash = (hash ^ byte) * 1099511628211ULL;
+    }
+    char name[16]{};
+    std::snprintf(name, sizeof(name), "c%014llx", static_cast<unsigned long long>(hash & 0x00ffffffffffffffULL));
     namespace_ = name;
 }
 
