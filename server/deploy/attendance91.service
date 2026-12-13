@@ -1,0 +1,24 @@
+[Unit]
+Description=91 attendance service
+After=network.target
+
+[Service]
+Type=simple
+User=attendance91
+Group=attendance91
+WorkingDirectory=/opt/attendance91/server
+StateDirectory=attendance91
+EnvironmentFile=/etc/attendance91.env
+ExecStart=/opt/attendance91/server/.venv/bin/python -m attendance_server --host 127.0.0.1 --port 8768
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

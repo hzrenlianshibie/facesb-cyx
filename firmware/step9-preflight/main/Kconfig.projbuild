@@ -1,0 +1,15 @@
+menu "Attendance step 9 preflight"
+
+config ATTENDANCE_STEP9_WIFI_SSID
+    string "Test Wi-Fi SSID"
+    default ""
+
+config ATTENDANCE_STEP9_WIFI_PASSWORD
+    string "Test Wi-Fi password"
+    default ""
+
+config ATTENDANCE_STEP9_SERVER_URL
+    string "Test attendance service URL, without the API path"
+    default ""
+
+endmenu

@@ -1,0 +1,2 @@
+# The vendor TTS archive was built against Newlib.
+CONFIG_LIBC_NEWLIB=y

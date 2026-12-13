@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}打卡记录{% endblock %}
+{% block content %}
+<div class="page-heading">
+    <h1>打卡记录</h1>
+    <span class="local-time">北京时间 · UTC+8</span>
+</div>
+{% if error %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
+<div class="records-layout">
+    <aside class="filter-panel panel" aria-labelledby="filter-heading">
+        <div class="record-count">
+            <div><strong>{{ records.total }}</strong> <span>条记录</span></div>
+            {% if records.needs_review %}
+            <p class="review-note"><span class="status-dot"></span>{{ records.needs_review }} 条时间待核对</p>
+            {% endif %}
+        </div>
+        <h2 id="filter-heading">筛选记录</h2>
+        <form method="get" action="{{ root_path }}/" class="form-grid">
+            <label>开始日期
+                <input type="date" name="from_date" value="{{ values.from_date }}">
+            </label>
+            <label>结束日期
+                <input type="date" name="to_date" value="{{ values.to_date }}">
+            </label>
+            <label>成员
+                <select name="user_id">
+                    <option value="">全部成员</option>
+                    {% for member in members %}
+                    <option value="{{ member.user_id }}" {% if values.user_id == member.user_id %}selected{% endif %}>
+                        {{ member.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>设备编号
+                <select name="device_id">
+                    <option value="">全部设备</option>
+                    {% for dev_id in filter_devices %}
+                    <option value="{{ dev_id }}" {% if values.device_id == dev_id %}selected{% endif %}>
+                        {{ dev_id }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </label>
+            <div class="form-actions">
+                <button type="submit" class="primary">筛选</button>
+                <a href="{{ root_path }}/" class="quiet-link">清除</a>
+            </div>
+        </form>
+    </aside>
+    <div class="records-main">
+        <section class="panel manual-panel" aria-labelledby="manual-heading">
+            <div class="manual-header">
+                <h2 id="manual-heading">人工补录</h2>
+                <span class="muted" style="font-size:.82rem">补录后将标记来源为「人工补录」</span>
+            </div>
+            <form method="post" action="{{ root_path }}/manual" class="manual-form">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="entry_id" value="{{ entry_id }}">
+                <label>发生时间（北京时间）
+                    <input type="datetime-local" name="occurred_at" required step="1">
+                </label>
+                <label>成员
+                    <select name="user_id" required>
+                        {% for m in active_members %}
+                        <option value="{{ m.user_id }}">{{ m.name }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <button type="submit" class="primary">补录记录</button>
+            </form>
+        </section>
+        <section class="panel table-panel" aria-label="打卡记录列表">
+            <table class="data-table">
+                <caption class="visually-hidden">打卡记录</caption>
+                <thead>
+                    <tr><th scope="col">成员</th><th scope="col">时间</th><th scope="col">时间状态</th><th scope="col">设备</th></tr>
+                </thead>
+                <tbody>
+                    {% for record in records["items"] %}
+                    <tr data-event-id="{{ record.event_id }}">
+                        <td data-label="成员"><strong>{{ record.user_name }}</strong></td>
+                        <td data-label="时间"><time class="tabular" datetime="{{ record.query_at }}">{{ record.query_at | local_stamp }}</time>
+                            {% if record.time_state == 'untrusted' %}<span class="secondary">接收时间</span>{% endif %}</td>
+                        <td data-label="时间状态"><span class="status status-{{ record.time_state }}">
+                            <span class="status-dot"></span>{{ time_labels[record.time_state] }}</span>
+                            <span class="secondary">{{ classification_labels[record.classification] }} · {{ '人工补录' if record.source == 'manual' else '设备上报' }}</span></td>
+                        <td data-label="设备" class="tabular">{{ record.device_id }}</td>
+                    </tr>
+                    {% else %}
+                    <tr class="empty-row"><td colspan="4">
+                        <strong>暂无打卡记录</strong>
+                        <span class="secondary">可清除筛选，或等设备上报后刷新。</span>
+                    </td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% if previous or following %}
+            <nav class="paging" aria-label="记录分页">
+                {% if previous %}<a href="{{ previous }}">上一页</a>{% endif %}
+                <span>第 {{ records.page }} 页</span>
+                {% if following %}<a href="{{ following }}">下一页</a>{% endif %}
+            </nav>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

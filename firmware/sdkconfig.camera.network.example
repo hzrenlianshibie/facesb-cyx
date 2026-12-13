@@ -1,0 +1,5 @@
+# Copy outside the release package and fill in a local test network.
+# Pass its path to build-camera-trial.py --network-config.
+CONFIG_ATTENDANCE_STEP9_WIFI_SSID=""
+CONFIG_ATTENDANCE_STEP9_WIFI_PASSWORD=""
+CONFIG_ATTENDANCE_STEP9_SERVER_URL=""

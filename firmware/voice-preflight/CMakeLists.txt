@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.22)
+
+set(IDF_TARGET esp32s3 CACHE STRING "ESP-IDF target")
+option(VOICE_PREFLIGHT_USE_MBF "Use the MBF face model" OFF)
+set(SDKCONFIG_DEFAULTS "baseline/sdkconfig.defaults")
+if(VOICE_PREFLIGHT_USE_MBF)
+    list(APPEND SDKCONFIG_DEFAULTS "baseline/sdkconfig.mbf")
+endif()
+list(APPEND SDKCONFIG_DEFAULTS "sdkconfig.voice.defaults")
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+project(attendance_voice_preflight)

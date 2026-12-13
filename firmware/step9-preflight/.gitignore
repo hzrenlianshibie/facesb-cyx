@@ -1,0 +1,8 @@
+/build/
+/build-lan/
+/managed_components/
+/sdkconfig
+/sdkconfig.old
+/sdkconfig.local
+/sdkconfig.*.generated
+/sdkconfig.*.generated.old

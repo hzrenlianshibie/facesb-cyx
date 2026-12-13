@@ -1,0 +1,8 @@
+dependencies:
+  idf: ">=6.1,<6.2"
+  espressif/cjson:
+    version: "1.7.19~2"
+    require: private
+  espressif/esp32-camera: "2.2.0"
+  espressif/human_face_detect: "0.5.3"
+  espressif/human_face_recognition: "0.3.4"

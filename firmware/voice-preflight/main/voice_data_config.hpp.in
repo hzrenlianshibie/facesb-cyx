@@ -1,0 +1,7 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+inline constexpr std::size_t voice_data_bytes = @voice_bytes@;
+inline constexpr std::uint8_t voice_data_prefix[] = { @voice_prefix_bytes@ };

@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}设备管理{% endblock %}
+{% block content %}
+<h1>设备管理</h1>
+{% if volume_saved %}<p class="notice notice-saved" role="status">播报音量已保存（{{ voice_volume }}%），终端将于下一次同步或轮询后自动生效。</p>{% endif %}
+{% if cooldown_saved %}<p class="notice notice-saved" role="status">重复打卡冷却时间已保存（{{ cooldown_seconds }} 秒），终端将于下一次轮询（约 1 分钟内）自动生效。</p>{% endif %}
+{% if schedule_saved == 'check_in' %}<p class="notice notice-saved" role="status">设备签到时间段已保存。</p>{% endif %}
+{% if schedule_saved == 'check_out' %}<p class="notice notice-saved" role="status">设备签退时间段已保存。</p>{% endif %}
+{% if error %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
+{% if binding_code %}
+<p class="notice notice-saved" role="status">
+    设备 <strong>{{ binding_device_id }}</strong> 绑定码（仅显示一次；不设时间过期，激活或重发后作废）：
+    <code class="binding-code">{{ binding_code }}</code>
+</p>
+<p class="secondary">板端串口执行：<code>cam-activate {{ binding_device_id }} {{ binding_code }}</code></p>
+{% endif %}
+<form class="panel form-grid" method="post" action="{{ root_path }}/devices">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="register">
+    <label>新设备编号
+        <input type="text" name="device_id" maxlength="64" required placeholder="如 91 或 NEW-91" autocomplete="off">
+    </label>
+    <button type="submit" class="primary">登记并生成绑定码</button>
+</form>
+<form class="panel volume-panel" method="post" action="{{ root_path }}/devices/volume">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="volume-row">
+        <span class="volume-title">终端播报音量（0–100%）</span>
+        <input class="volume-slider" type="range" min="0" max="100" value="{{ voice_volume }}" aria-label="播报音量滑块" oninput="this.form.volume.value=this.value">
+        <div class="volume-actions">
+            <label class="volume-percent" aria-label="播报音量百分比">
+                <input class="volume-number" type="number" name="volume" min="0" max="100" value="{{ voice_volume }}" required oninput="this.form.querySelector('.volume-slider').value=this.value">
+                <span class="volume-unit">%</span>
+            </label>
+            <button type="submit" class="primary">保存音量</button>
+        </div>
+    </div>
+</form>
+<form class="panel volume-panel" method="post" action="{{ root_path }}/devices/cooldown">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="volume-row cooldown-row">
+        <div class="cooldown-label-group">
+            <span class="volume-title">同成员打卡冷却时间（1–3600 秒）</span>
+            <span class="secondary cooldown-hint">默认 30 秒；测试阶段可临时设为 5 秒，测完请改回 30 秒。</span>
+        </div>
+        <div class="volume-actions">
+            <label class="volume-percent cooldown-input" aria-label="打卡冷却秒数">
+                <input class="volume-number" type="number" name="cooldown_seconds" min="1" max="3600" value="{{ cooldown_seconds }}" required>
+                <span class="volume-unit">秒</span>
+            </label>
+            <button type="submit" class="primary">保存冷却</button>
+        </div>
+    </div>
+</form>
+<section class="panel table-panel device-table-panel" aria-label="设备列表">
+    <table class="data-table"><thead><tr><th>设备编号</th><th>状态</th><th>签到时间段</th><th>签退时间段</th><th>操作</th></tr></thead>
+    <tbody>{% for d in devices %}<tr>
+        <td data-label="设备编号">{{ d.device_id }}</td>
+        <td data-label="状态">{{ {'active':'已激活','pending':'待激活','disabled':'已停用'}.get(d.status, d.status) }}</td>
+        <td data-label="签到时间段">
+            <form method="post" action="{{ root_path }}/devices/schedule" class="schedule-form">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="device_id" value="{{ d.device_id }}">
+                <input type="hidden" name="kind" value="check_in">
+                <input type="time" name="start" value="{{ d.check_in_start }}" aria-label="{{ d.device_id }} 签到开始时间" required>
+                <span class="muted">–</span>
+                <input type="time" name="end" value="{{ d.check_in_end }}" aria-label="{{ d.device_id }} 签到结束时间" required>
+                <button type="submit" class="btn-outline">保存</button>
+            </form>
+        </td>
+        <td data-label="签退时间段">
+            <form method="post" action="{{ root_path }}/devices/schedule" class="schedule-form">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="device_id" value="{{ d.device_id }}">
+                <input type="hidden" name="kind" value="check_out">
+                <input type="time" name="start" value="{{ d.check_out_start }}" aria-label="{{ d.device_id }} 签退开始时间" required>
+                <span class="muted">–</span>
+                <input type="time" name="end" value="{{ d.check_out_end }}" aria-label="{{ d.device_id }} 签退结束时间" required>
+                <button type="submit" class="btn-outline">保存</button>
+            </form>
+        </td>
+        <td data-label="操作">
+            {% if d.status != 'internal' %}
+            <form method="post" action="{{ root_path }}/devices" class="inline-form">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="device_id" value="{{ d.device_id }}">
+                <input type="hidden" name="action" value="reissue">
+                <button type="submit" class="btn-outline">重发绑定码</button>
+            </form>
+            <form method="post" action="{{ root_path }}/devices" class="inline-form"
+                  onsubmit="return confirm('确认停用设备 {{ d.device_id }}？旧令牌将立即失效。');">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="device_id" value="{{ d.device_id }}">
+                <input type="hidden" name="action" value="disable">
+                <button type="submit" class="btn-outline">停用</button>
+            </form>
+            {% else %}
+            <span class="muted">系统内置</span>
+            {% endif %}
+        </td>
+    </tr>{% endfor %}</tbody></table>
+</section>
+<div class="section-header">
+    <h2>最近 100 条设备指令</h2>
+    <a class="btn-outline" href="{{ root_path }}/devices/failure-log" target="_blank" rel="noopener">查看失败日志</a>
+</div>
+<section class="panel table-panel" aria-label="最近 100 条设备指令">
+    <table class="data-table"><thead><tr><th>编号</th><th>设备</th><th>成员</th><th>类型</th><th>状态</th><th>失败原因</th></tr></thead><tbody>
+    {% for c in commands %}<tr>
+        <td data-label="编号">{{ c.command_id }}</td>
+        <td data-label="设备">{{ c.device_id }}</td>
+        <td data-label="成员">{{ c.user_name }}</td>
+        <td data-label="类型">{{ {'delete_member':'删除成员','enroll_photo':'传图远程录入','enroll_photo_angle':'传图多角度录入'}.get(c.type, c.type) }}</td>
+        <td data-label="状态">{{ {'pending':'待处理','retry':'需重试','done':'已完成'}.get(c.status, c.status) }}</td>
+        <td data-label="失败原因" class="reason-cell" title="{{ c.reason }}">{{ (c.reason[:32] ~ '…') if c.reason|length > 32 else c.reason }}</td>
+    </tr>{% endfor %}
+    </tbody></table>
+</section>
+{% endblock %}

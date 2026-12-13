@@ -1,0 +1,25 @@
+menu "Attendance terminal"
+
+config ATTENDANCE_INTEGRATION_DEMO
+    bool "Run the attendance integration demo"
+    default n
+    help
+        Use serial test observations and the local demo service to exercise the attendance terminal.
+
+config ATTENDANCE_CAMERA_TRIAL
+    bool "Run the MFN camera attendance trial"
+    depends on !ATTENDANCE_INTEGRATION_DEMO
+    default n
+    help
+        Run real camera observations with synthetic member identities from the serial console.
+
+config ATTENDANCE_CAMERA_FEEDBACK
+    bool "Add WS2812 and offline Chinese speech to the camera trial"
+    depends on ATTENDANCE_CAMERA_TRIAL && LIBC_NEWLIB
+    default n
+
+if ATTENDANCE_INTEGRATION_DEMO || ATTENDANCE_CAMERA_TRIAL
+    orsource "../step9-preflight/main/Kconfig.projbuild"
+endif
+
+endmenu

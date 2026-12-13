@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}成员名册{% endblock %}
+{% block content %}
+<div class="page-heading">
+    <h1>成员名册</h1>
+    <span class="local-time">{{ members | length }} 位成员</span>
+</div>
+{% if saved %}<p class="notice notice-saved" role="status">成员信息已保存。</p>{% endif %}
+{% if enrolled %}<p class="notice notice-saved" role="status">已保存并向终端下发 {{ enrolled }} 的 {{ enrolled_count if enrolled_count else 1 }} 张人脸照片录入任务，完成后服务端将自动删除临时照片。</p>{% endif %}
+{% if error %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
+<div class="members-layout">
+    <section class="panel table-panel" aria-label="成员列表">
+        <table class="data-table">
+            <caption class="visually-hidden">成员名册</caption>
+            <thead>
+                <tr><th scope="col">姓名</th>
+                    <th scope="col">状态</th><th scope="col">操作</th><th scope="col" class="row-delete-cell" aria-label="删除"></th></tr>
+            </thead>
+            <tbody>
+            {% for member in members %}
+                <tr data-user-id="{{ member.user_id }}">
+                    <td data-label="姓名"><strong>{{ member.name }}</strong></td>
+                    <td data-label="状态">
+                        {% if member.active %}
+                        <span class="status status-synced"><span class="status-dot"></span>启用</span>
+                        {% else %}
+                        <span class="status status-inactive"><span class="status-dot"></span>停用</span>
+                        {% endif %}
+                    </td>
+                    <td data-label="操作">
+                        <a class="btn-outline" href="{{ root_path }}/members?edit={{ member.user_id | urlencode }}"
+                           aria-label="编辑 {{ member.name }}">编辑</a>
+                    </td>
+                    <td data-label="删除" class="row-delete-cell">
+                        <form method="post" action="{{ root_path }}/members/delete"
+                              onsubmit="return confirm('确认彻底删除 {{ member.name }} 及其全部考勤记录，并通知终端清除其本地人脸吗？')">
+                            <input type="hidden" name="csrf" value="{{ csrf }}">
+                            <input type="hidden" name="user_id" value="{{ member.user_id }}">
+                            <button type="submit" class="btn-danger">删除</button>
+                        </form>
+                    </td>
+                </tr>
+                {% else %}
+                <tr class="empty-row"><td colspan="4">暂无成员。添加成员后即可接收该成员的打卡记录。</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+    <section class="member-form panel" aria-labelledby="member-heading">
+        <h2 id="member-heading">{{ "编辑成员" if editing else "添加成员" }}</h2>
+        <form method="post" action="{{ root_path }}/members" enctype="multipart/form-data" class="form-grid">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="editing" value="{{ 'true' if editing else 'false' }}">
+            {% if editing %}
+            <input type="hidden" name="user_id" value="{{ selected.user_id if selected else '' }}">
+            {% endif %}
+            <label>姓名
+                <input name="name" maxlength="80" value="{{ selected.name if selected else '' }}" required>
+            </label>
+            {% if editing %}
+            <label>状态
+                <select name="active">
+                    <option value="true" {% if not selected or selected.active %}selected{% endif %}>启用</option>
+                    <option value="false" {% if selected and not selected.active %}selected{% endif %}>停用</option>
+                </select>
+            </label>
+            {% else %}
+            <input type="hidden" name="active" value="true">
+            {% endif %}
+            {% if enroll_devices %}
+            <label>人脸照片（可选，支持多选 1–10 张不同角度正脸）
+                <input type="file" name="photos" accept="image/*" multiple data-max-photos="10"
+                       onchange="const n=this.files.length,hint=this.closest('form').querySelector('.photo-hint');if(n>10){hint.textContent='已选 '+n+' 张，超过 10 张上限，请重新选择 1–10 张。';this.setCustomValidity('每次最多上传 10 张照片');}else if(n>0){hint.textContent='已选 '+n+' 张照片：第 1 张为主模板，其余自动追加为多角度特征。';this.setCustomValidity('');}else{hint.textContent='建议上传 5 张（正脸平视、微向左转 15°、微向右转 15°、稍抬头/站近、稍低头/退后各 1 张），可显著提高识别率与精确度；留空则保持原有特征不变。';this.setCustomValidity('');}">
+            </label>
+            <span class="secondary photo-hint">建议上传 5 张（正脸平视、微向左转 15°、微向右转 15°、稍抬头/站近、稍低头/退后各 1 张），可显著提高识别率与精确度；留空则保持原有特征不变。</span>
+            {% if enroll_devices | length == 1 %}
+            <input type="hidden" name="device_id" value="{{ enroll_devices[0] }}">
+            {% else %}
+            <label>下发设备
+                <select name="device_id">
+                    {% for dev_id in enroll_devices %}<option value="{{ dev_id }}">{{ dev_id }}</option>{% endfor %}
+                </select>
+            </label>
+            {% endif %}
+            {% endif %}
+            <div class="form-actions">
+                <button type="submit" class="primary">{{ "保存修改" if editing else "添加成员" }}</button>
+                {% if editing %}<a class="quiet-link" href="{{ root_path }}/members">取消</a>{% endif %}
+            </div>
+        </form>
+    </section>
+</div>
+{% endblock %}

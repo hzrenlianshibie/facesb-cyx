@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>{% block title %}{% endblock %} · 91 号考勤</title>
+    <link rel="stylesheet" href="{{ root_path }}/static/site.css?v=20261211a">
+</head>
+<body>
+{% set is_admin = request.session.get('admin', false) %}
+<header class="site-header">
+    <div class="header-inner">
+        <a class="brand" href="{{ root_path }}/" aria-label="91 号考勤首页">
+            <span class="brand-number" aria-hidden="true">91</span>
+            <span>考勤台</span>
+        </a>
+        {% if is_admin %}
+        <nav aria-label="主导航">
+            <a href="{{ root_path }}/" {% if active_page == 'records' %}aria-current="page"{% endif %}>打卡记录</a>
+            <a href="{{ root_path }}/members" {% if active_page == 'members' %}aria-current="page"{% endif %}>成员名册</a>
+            <a href="{{ root_path }}/devices" {% if active_page == 'devices' %}aria-current="page"{% endif %}>设备</a>
+        </nav>
+        {% endif %}
+        <div class="header-actions">
+            {% if demo %}<span class="demo-label">本机演示</span>{% endif %}
+            {% if is_admin %}
+            <form method="post" action="{{ root_path }}/logout">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button type="submit" class="logout">退出</button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+</header>
+<main class="workspace{% block layout %}{% endblock %}">
+    {% block content %}{% endblock %}
+</main>
+</body>
+</html>
