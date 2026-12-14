@@ -339,9 +339,12 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/devices", dependencies=[Depends(require_admin)])
     def manage_device(request: Request, csrf: Annotated[str, Form()],
                       device_id: Annotated[Identifier, Form()],
-                      action: Annotated[Literal["register", "reissue", "disable"], Form()]):
+                      action: Annotated[Literal["register", "reissue", "disable", "delete"], Form()]):
         check_csrf(request, csrf)
         try:
+            if action == "delete":
+                store.delete_device(device_id)
+                return RedirectResponse(app_url("/devices"), status_code=303)
             code, expires = store.issue_code(device_id, action)
         except OperationError as exc:
             message = DEVICE_ACTION_ERRORS.get(str(exc), str(exc))

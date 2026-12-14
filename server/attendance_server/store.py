@@ -18,6 +18,7 @@ MAX_ENROLL_PHOTOS = 10
 DEFAULT_COOLDOWN_SECONDS = 30
 MIN_COOLDOWN_SECONDS = 1
 MAX_COOLDOWN_SECONDS = 3600
+MAX_BINDING_CODE_ATTEMPTS = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS members (
@@ -295,7 +296,7 @@ class AttendanceStore:
     def devices(self):
         with self.connect() as conn:
             rows = conn.execute("""SELECT device_id,status,expires_at,check_in_window,check_out_window FROM devices
-                    WHERE status!='internal' ORDER BY device_id""")
+                    WHERE status NOT IN ('internal','deleted') ORDER BY device_id""")
             items = []
             for r in rows:
                 arrival = window(r["check_in_window"]) if r["check_in_window"] else self.schedule.arrival
@@ -321,7 +322,7 @@ class AttendanceStore:
         with self.connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT status, check_in_window, check_out_window FROM devices WHERE device_id = ? AND status != 'internal'",
+                "SELECT status, check_in_window, check_out_window FROM devices WHERE device_id = ? AND status NOT IN ('internal','deleted')",
                 (device_id,),
             ).fetchone()
             if not row:
@@ -344,7 +345,7 @@ class AttendanceStore:
         with self.connect() as conn:
             return [r[0] for r in conn.execute("""
                 SELECT device_id FROM (
-                    SELECT device_id FROM devices WHERE status!='internal'
+                    SELECT device_id FROM devices WHERE status NOT IN ('internal','deleted')
                     UNION
                     SELECT DISTINCT device_id FROM events
                 ) ORDER BY device_id""")]
@@ -558,25 +559,55 @@ class AttendanceStore:
             )
         return seconds
 
+    def delete_device(self, device_id: str) -> None:
+        if device_id == MANUAL_DEVICE:
+            raise OperationError(422, "reserved_device")
+        with self.connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            # Keep the device key referenced by attendance history.
+            updated = conn.execute("""UPDATE devices SET status='deleted', token_digest=?, code_digest=NULL,
+                expires_at=NULL, code_attempts=0, managed_by_admin=1
+                WHERE device_id=? AND status NOT IN ('internal','deleted')""", (secrets.token_hex(32), device_id))
+            if not updated.rowcount:
+                raise OperationError(404, "unknown_device")
+            conn.execute("DELETE FROM member_invites WHERE device_id=?", (device_id,))
+            photo_paths = [row[0] for row in conn.execute(
+                "SELECT photo_path FROM enroll_commands WHERE device_id=? AND status!='done' AND photo_path!=''",
+                (device_id,),
+            )]
+            for table in ("commands", "delete_commands"):
+                conn.execute(f"""UPDATE {table} SET status='done', reason='device_deleted'
+                    WHERE device_id=? AND status!='done'""", (device_id,))
+            conn.execute("""UPDATE enroll_commands SET status='done', reason='device_deleted', photo_path=''
+                WHERE device_id=? AND status!='done'""", (device_id,))
+        for path in photo_paths:
+            self._delete_photo_file(path)
+
     def issue_code(self, device_id, action):
         if device_id == MANUAL_DEVICE:
             raise OperationError(422, "reserved_device")
-        code = secrets.token_urlsafe(18)
         # Binding codes do not expire by time; they remain one-time until activate/reissue/disable.
         expires = None
         with self.connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT status FROM devices WHERE device_id=?", (device_id,)).fetchone()
+            row = conn.execute("SELECT status,code_digest FROM devices WHERE device_id=?", (device_id,)).fetchone()
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            while row and token_digest(code) == row["code_digest"]:
+                code = f"{secrets.randbelow(1_000_000):06d}"
             if action == "register":
-                if row:
+                if row and row["status"] != "deleted":
                     raise OperationError(409, "device_exists")
                 conn.execute("""INSERT INTO devices(device_id,token_digest,status,code_digest,expires_at,managed_by_admin)
-                    VALUES (?,?,'pending',?,?,1)""", (device_id, secrets.token_hex(32), token_digest(code), expires))
+                    VALUES (?,?,'pending',?,?,1)
+                    ON CONFLICT(device_id) DO UPDATE SET status='pending', token_digest=excluded.token_digest,
+                        code_digest=excluded.code_digest, expires_at=excluded.expires_at, code_attempts=0,
+                        check_in_window='', check_out_window=''""",
+                    (device_id, secrets.token_hex(32), token_digest(code), expires))
             else:
-                if not row:
+                if not row or row["status"] == "deleted":
                     raise OperationError(404, "unknown_device")
                 status = "disabled" if action == "disable" else "pending"
-                conn.execute("""UPDATE devices SET status=?,token_digest=?,code_digest=?,expires_at=?,managed_by_admin=1
+                conn.execute("""UPDATE devices SET status=?,token_digest=?,code_digest=?,expires_at=?,code_attempts=0,managed_by_admin=1
                     WHERE device_id=?""", (status, secrets.token_hex(32), None if action=="disable" else token_digest(code),
                                            None if action=="disable" else expires, device_id))
         return (code, expires) if action != "disable" else (None, None)
@@ -585,12 +616,17 @@ class AttendanceStore:
         token = secrets.token_urlsafe(32)
         with self.connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            updated = conn.execute("""UPDATE devices SET status='active',token_digest=?,code_digest=NULL,expires_at=NULL
-                WHERE device_id=? AND status='pending' AND code_digest=?
+            now = now_text()
+            updated = conn.execute("""UPDATE devices SET status='active',token_digest=?,code_digest=NULL,expires_at=NULL,code_attempts=0
+                WHERE device_id=? AND status='pending' AND code_digest=? AND code_attempts<?
                   AND (expires_at IS NULL OR expires_at>?)""",
-                (token_digest(token), device_id, token_digest(code), now_text()))
+                (token_digest(token), device_id, token_digest(code), MAX_BINDING_CODE_ATTEMPTS, now))
             if not updated.rowcount:
-                raise OperationError(403, "invalid_or_expired_code")
+                conn.execute("""UPDATE devices SET code_attempts=code_attempts+1
+                    WHERE device_id=? AND status='pending' AND code_digest IS NOT NULL AND code_attempts<?
+                      AND (expires_at IS NULL OR expires_at>?)""", (device_id, MAX_BINDING_CODE_ATTEMPTS, now))
+        if not updated.rowcount:
+            raise OperationError(403, "invalid_or_expired_code")
         return token
 
     def commands(self, device_id):

@@ -136,9 +136,9 @@ def main():
         raise ValueError("Keep the build directory separate from the source project")
     network = read_network(args.network_config)
     setup_password = args.setup_password_file.read_text(encoding="utf-8-sig").rstrip("\r\n") if args.setup_password_file else ""
-    if args.setup_password_file and (not 12 <= len(setup_password) <= 63
+    if args.setup_password_file and (not 8 <= len(setup_password) <= 63
                                      or not all(" " <= char <= "~" for char in setup_password)):
-        raise ValueError("Use a private setup passphrase of 12 to 63 printable ASCII characters")
+        raise ValueError("Use a private setup passphrase of 8 to 63 printable ASCII characters")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     mode = "local-network" if args.network_config else "offline"
     output = (args.output or FIRMWARE / "release" / f"camera-mfn-{mode}-{stamp}").resolve()

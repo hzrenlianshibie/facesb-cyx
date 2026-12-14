@@ -148,7 +148,7 @@ void EspWifiStation::request_stop()
 bool EspWifiStation::open_setup_ap(const char *password)
 {
     const auto size = std::strlen(password);
-    if (size < 12 || size > 63 || !initialize() || phase_ == Phase::stopping) {
+    if (size < 8 || size > 63 || !initialize() || phase_ == Phase::stopping) {
         return false;
     }
     if (!setup_ap_) {

@@ -60,11 +60,14 @@ def load_settings(*, demo: bool) -> Settings:
                         allowed_hosts=hosts, schedule=schedule, root_path=root_path)
 
     password = os.getenv("ATTENDANCE_ADMIN_PASSWORD", "")
+    password_file = root / "admin-password.txt"
+    if not password and password_file.is_file():
+        password = password_file.read_text(encoding="utf-8-sig").rstrip("\r\n")
     query_token = os.getenv("ATTENDANCE_QUERY_TOKEN", "")
     device_id = os.getenv("ATTENDANCE_DEVICE_ID", "")
     device_token = os.getenv("ATTENDANCE_DEVICE_TOKEN", "")
-    if len(password) < 16 or len(query_token) < 16 or password == query_token:
-        raise ValueError("Set different ATTENDANCE_ADMIN_PASSWORD and ATTENDANCE_QUERY_TOKEN values of at least 16 characters.")
+    if not password or len(query_token) < 16 or password == query_token:
+        raise ValueError("Set an administrator password and a different ATTENDANCE_QUERY_TOKEN of at least 16 characters.")
     if bool(device_id) != bool(device_token):
         raise ValueError("Set both ATTENDANCE_DEVICE_ID and ATTENDANCE_DEVICE_TOKEN to provision a device.")
     if device_token and (len(device_token) < 16 or device_token in (password, query_token)):

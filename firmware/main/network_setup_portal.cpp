@@ -43,10 +43,24 @@ setInterval(async () => {
 
 bool from_setup_interface(httpd_req_t *request)
 {
-    sockaddr_in address{};
+    sockaddr_storage address{};
     socklen_t size = sizeof(address);
-    return getsockname(httpd_req_to_sockfd(request), reinterpret_cast<sockaddr *>(&address), &size) == 0
-        && address.sin_family == AF_INET && address.sin_addr.s_addr == inet_addr("192.168.4.1");
+    if (getsockname(httpd_req_to_sockfd(request), reinterpret_cast<sockaddr *>(&address), &size) != 0) {
+        return false;
+    }
+    const auto setup_ip = inet_addr("192.168.4.1");
+    if (address.ss_family == AF_INET && size >= sizeof(sockaddr_in)) {
+        return reinterpret_cast<const sockaddr_in *>(&address)->sin_addr.s_addr == setup_ip;
+    }
+#if CONFIG_LWIP_IPV6
+    if (address.ss_family == AF_INET6 && size >= sizeof(sockaddr_in6)) {
+        // A dual-stack HTTP listener represents IPv4 connections as mapped IPv6 addresses.
+        const auto &ip = reinterpret_cast<const sockaddr_in6 *>(&address)->sin6_addr;
+        return IN6_IS_ADDR_V4MAPPED(&ip)
+            && std::memcmp(ip.s6_addr + 12, &setup_ip, sizeof(setup_ip)) == 0;
+    }
+#endif
+    return false;
 }
 
 template <std::size_t N>
