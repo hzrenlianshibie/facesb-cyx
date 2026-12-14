@@ -14,6 +14,7 @@
 #include "member_roster_nvs.hpp"
 #include "management_button_idf.hpp"
 #include "management_button.hpp"
+#include "network_setup_portal.hpp"
 #include "terminal_diagnostics.hpp"
 
 #ifdef CONFIG_ATTENDANCE_CAMERA_FEEDBACK
@@ -34,6 +35,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -47,6 +49,17 @@ using namespace attendance;
 
 constexpr auto tag = "camera-attendance";
 constexpr auto feature_prefix = "/faces/att-mfn-";
+
+class SetupActivation final : public ActivationTransport {
+public:
+    explicit SetupActivation(std::string_view server) : server_(server) {}
+    UploadResponse post_activate(std::string_view path, std::string_view body) override
+    {
+        return step9::activate_at(server_, path, body);
+    }
+private:
+    std::string_view server_;
+};
 static_assert(CONFIG_DEFAULT_HUMAN_FACE_FEAT_MODEL == HumanFaceFeat::MFN_S8_V1,
               "The camera trial roster and feature files are for the MFN model.");
 
@@ -780,13 +793,15 @@ void run_camera_ai_loop()
     static CameraFeedbackOutputs outputs;
     outputs.start();
 #endif
+    command_history_storage.scope(credential_store.server_url(), credentials.device_id);
     static BackgroundNetWorker net_worker;
     if (!boot_id || !roster.open() || !completed_commands.open() || !stage_trial_members(roster)
         || !start_console() || !net_worker.start()) {
         ESP_LOGE(tag, "CAM_TRIAL INIT_FAILED");
         return;
     }
-    if (const auto saved_url = load_saved_server_url(); !saved_url.empty()) {
+    const auto saved_url = credential_store.server_url().empty() ? load_saved_server_url() : credential_store.server_url();
+    if (!saved_url.empty()) {
         (void)step9::set_server_url_override(saved_url);
     }
     const auto initial_cooldown_ms = static_cast<std::uint64_t>(load_saved_cooldown_seconds()) * 1000ULL;
@@ -837,11 +852,72 @@ void run_camera_ai_loop()
     bool repoll_commands_after_roster = false;
     bool enroll_download_in_flight = false;
     bool poll_clock_logged = false;
+    NetworkSetupPortal portal;
+    bool portal_open = false;
+    bool portal_wifi_testing = false;
+    std::uint64_t reboot_at = 0;
     for (;;) {
         const auto loop_ms = uptime_ms();
+        if (reboot_at) {
+            if (loop_ms >= reboot_at) esp_restart();
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
         management.poll(loop_ms);
         while (boot_button.take_toggle()) {
             management.toggle(uptime_ms());
+            if (management.allowed(uptime_ms()) && station.open_setup_ap(CONFIG_ATTENDANCE_SETUP_AP_PASSWORD)) {
+                portal_open = portal.start();
+                if (!portal_open) station.close_setup_ap();
+                if (portal_open && setup.wifi_state() == WifiState::online) portal.report("online");
+            }
+        }
+        if (portal_open && !management.allowed(uptime_ms())) {
+            portal.stop();
+            station.close_setup_ap();
+            portal_open = portal_wifi_testing = false;
+        }
+        if (portal_wifi_testing && setup.wifi_change() != WifiChange::testing) {
+            portal.report(wifi_change_name(setup.wifi_change()));
+            portal_wifi_testing = false;
+        }
+        SetupRequest request{};
+        if (portal.take(request) && management.allowed(uptime_ms())) {
+            if (!request.bind) {
+                const auto result = setup.configure_wifi({request.first, request.second}, uptime_ms());
+                portal_wifi_testing = result == WifiRequest::accepted;
+                portal.report(portal_wifi_testing ? "testing" : wifi_request_name(result));
+            } else if (setup.wifi_state() != WifiState::online) {
+                portal.report("offline");
+            } else {
+                const auto server = step9::canonical_server_url(request.first);
+                if (server.empty()) {
+                    portal.report("invalid_input");
+                    continue;
+                }
+                if (server != step9::active_server_url() || request.second != credentials.device_id) {
+                    std::size_t cursor = 0;
+                    QueueSnapshot snapshot;
+                    if (!saved.read_cursor(cursor) || queue.inspect(cursor, snapshot) != QueueStatus::ok
+                        || snapshot.pending_events != 0) {
+                        portal.report("pending_events");
+                        // Allow the existing link to drain the queue before a later retry.
+                        continue;
+                    }
+                }
+                const auto previous = credential_store.server_url();
+                SetupActivation transport(server);
+                DeviceCredentials bound;
+                portal.report("queued");
+                credential_store.bind_server(server);
+                const auto status = activate_device(request.second, request.third, transport, credential_store, bound);
+                portal.report(activation_status_name(status));
+                if (status == ActivationStatus::activated) {
+                    reboot_at = uptime_ms() + 3000;
+                    continue;
+                }
+                credential_store.bind_server(previous);
+            }
         }
         CameraCommand command{};
         if (xQueueReceive(command_queue, &command, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -962,6 +1038,10 @@ void run_camera_ai_loop()
             case Action::set_server: {
                 if (!management.allowed(uptime_ms())) {
                     ESP_LOGW(tag, "CAM_TRIAL MANAGEMENT_REQUIRED");
+                    break;
+                }
+                if (!credential_store.server_url().empty()) {
+                    ESP_LOGW(tag, "CAM_TRIAL SERVER_SET_REQUIRES_NETWORK_REBIND");
                     break;
                 }
                 if (!step9::set_server_url_override(command.arg2) || !save_server_url(step9::active_server_url())) {

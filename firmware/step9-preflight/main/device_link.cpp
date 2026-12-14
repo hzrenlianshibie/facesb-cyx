@@ -104,6 +104,11 @@ bool set_server_url_override(std::string_view url)
     return true;
 }
 
+std::string canonical_server_url(std::string_view url)
+{
+    return normalize_server_url(url);
+}
+
 std::string active_server_url()
 {
     std::lock_guard<std::mutex> lock(server_url_mutex());
@@ -201,9 +206,9 @@ void TestStation::on_event(void *context, esp_event_base_t base, std::int32_t id
 
 attendance::UploadResponse http_request(esp_http_client_method_t method, std::string_view path,
                                         std::string_view body, std::string_view bearer_token,
-                                        std::size_t max_bytes = max_response_bytes)
+                                        std::size_t max_bytes = max_response_bytes, std::string_view server = {})
 {
-    auto url = active_server_url();
+    auto url = server.empty() ? active_server_url() : normalize_server_url(server);
     if (url.empty() || body.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return {};
     }
@@ -255,6 +260,12 @@ attendance::UploadResponse http_get_binary(std::string_view path, std::string_vi
 attendance::UploadResponse http_post(std::string_view path, std::string_view body, std::string_view bearer_token)
 {
     return http_request(HTTP_METHOD_POST, path, body, bearer_token);
+}
+
+attendance::UploadResponse activate_at(std::string_view server, std::string_view path, std::string_view body)
+{
+    if (server.empty()) return {};
+    return http_request(HTTP_METHOD_POST, path, body, {}, max_response_bytes, server);
 }
 
 attendance::UploadResponse post_demo_events(std::string_view path, std::string_view body)

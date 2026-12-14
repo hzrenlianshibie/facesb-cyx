@@ -8,6 +8,7 @@ namespace {
 constexpr auto cred_namespace = "att_cred";
 constexpr auto id_key = "device_id";
 constexpr auto token_key = "token";
+constexpr auto binding_key = "binding_v1";
 
 enum class ReadString { missing, found, error };
 
@@ -35,6 +36,7 @@ ReadString read_nvs_string(nvs_handle_t handle, const char *key, std::size_t max
 CredentialLoad NvsDeviceCredentialStore::load(DeviceCredentials &credentials)
 {
     credentials = {};
+    server_url_.clear();
     nvs_handle_t handle;
     const auto opened = nvs_open(cred_namespace, NVS_READONLY, &handle);
     if (opened == ESP_ERR_NVS_NOT_FOUND) {
@@ -44,6 +46,20 @@ CredentialLoad NvsDeviceCredentialStore::load(DeviceCredentials &credentials)
         return CredentialLoad::error;
     }
     DeviceCredentials loaded;
+    std::string binding;
+    const auto binding_status = read_nvs_string(handle, binding_key, 1024, binding);
+    if (binding_status != ReadString::missing) {
+        nvs_close(handle);
+        if (binding_status != ReadString::found) return CredentialLoad::error;
+        const auto first = binding.find('\n');
+        const auto second = first == std::string::npos ? first : binding.find('\n', first + 1);
+        if (second == std::string::npos) return CredentialLoad::error;
+        loaded = {binding.substr(0, first), binding.substr(first + 1, second - first - 1)};
+        if (!loaded.valid()) return CredentialLoad::error;
+        server_url_ = binding.substr(second + 1);
+        credentials = std::move(loaded);
+        return CredentialLoad::found;
+    }
     const auto id_status = read_nvs_string(handle, id_key, DeviceCredentials::max_device_id_bytes, loaded.device_id);
     const auto token_status = read_nvs_string(handle, token_key, DeviceCredentials::max_token_bytes, loaded.device_token);
     nvs_close(handle);
@@ -66,9 +82,8 @@ bool NvsDeviceCredentialStore::save(const DeviceCredentials &credentials)
     if (nvs_open(cred_namespace, NVS_READWRITE, &handle) != ESP_OK) {
         return false;
     }
-    const bool ok = nvs_set_str(handle, id_key, credentials.device_id.c_str()) == ESP_OK
-        && nvs_set_str(handle, token_key, credentials.device_token.c_str()) == ESP_OK
-        && nvs_commit(handle) == ESP_OK;
+    const std::string binding = credentials.device_id + '\n' + credentials.device_token + '\n' + server_url_;
+    const bool ok = nvs_set_str(handle, binding_key, binding.c_str()) == ESP_OK && nvs_commit(handle) == ESP_OK;
     nvs_close(handle);
     return ok;
 }

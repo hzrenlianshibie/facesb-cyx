@@ -28,6 +28,8 @@ private:
 
 bool demo_endpoint_configured();
 bool set_server_url_override(std::string_view url);
+std::string canonical_server_url(std::string_view url);
+attendance::UploadResponse activate_at(std::string_view server, std::string_view path, std::string_view body);
 std::string active_server_url();
 attendance::UploadResponse http_get(std::string_view path, std::string_view bearer_token);
 attendance::UploadResponse http_get_binary(std::string_view path, std::string_view bearer_token,

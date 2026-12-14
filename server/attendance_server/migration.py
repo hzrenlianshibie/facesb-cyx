@@ -6,6 +6,7 @@ DDL = (
     "ALTER TABLE devices ADD COLUMN managed_by_admin INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE devices ADD COLUMN code_digest TEXT",
     "ALTER TABLE devices ADD COLUMN expires_at TEXT",
+    "ALTER TABLE devices ADD COLUMN code_attempts INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE devices ADD COLUMN check_in_window TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE devices ADD COLUMN check_out_window TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE events ADD COLUMN classification TEXT NOT NULL DEFAULT 'review'",
@@ -82,6 +83,8 @@ def migrate(conn, schedule):
         if "command_type" not in cols:
             conn.execute("ALTER TABLE enroll_commands ADD COLUMN command_type TEXT NOT NULL DEFAULT 'enroll_photo'")
         dev_cols = {r[1] for r in conn.execute("PRAGMA table_info(devices)")}
+        if "code_attempts" not in dev_cols:
+            conn.execute("ALTER TABLE devices ADD COLUMN code_attempts INTEGER NOT NULL DEFAULT 0")
         if "check_in_window" not in dev_cols:
             conn.execute("ALTER TABLE devices ADD COLUMN check_in_window TEXT NOT NULL DEFAULT ''")
         if "check_out_window" not in dev_cols:

@@ -92,6 +92,9 @@ if(ATTENDANCE_SERVER_PYTHON)
     add_test(NAME attendance_service_step6
              COMMAND "${ATTENDANCE_SERVER_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/attendance_service_step6.py")
     set_tests_properties(attendance_service_step6 PROPERTIES TIMEOUT 45)
+    add_test(NAME attendance_member_invites COMMAND "${ATTENDANCE_SERVER_PYTHON}" -B -m verification.member_invites)
+    set_tests_properties(attendance_member_invites PROPERTIES
+                         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../server" TIMEOUT 45)
     add_test(NAME attendance_service_v3
              COMMAND "${ATTENDANCE_SERVER_PYTHON}" -B -m verification.acceptance)
     set_tests_properties(attendance_service_v3 PROPERTIES

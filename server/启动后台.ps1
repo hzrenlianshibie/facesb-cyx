@@ -54,8 +54,11 @@ if (-not $env:ATTENDANCE_ALLOWED_HOSTS) {
     $env:ATTENDANCE_ALLOWED_HOSTS = ($Hosts | Select-Object -Unique) -join ','
 }
 
-if (-not $env:ATTENDANCE_ADMIN_PASSWORD -or $env:ATTENDANCE_ADMIN_PASSWORD.Length -lt 16) {
-    $env:ATTENDANCE_ADMIN_PASSWORD = Read-Host '请设置网页管理员口令（至少 16 位字符）'
+$LocalData = if ($env:ATTENDANCE_DATA_DIR) { $env:ATTENDANCE_DATA_DIR } else { Join-Path $ServerRoot 'data' }
+$PasswordFile = Join-Path $LocalData 'admin-password.txt'
+if (-not $env:ATTENDANCE_ADMIN_PASSWORD -and -not (Test-Path -LiteralPath $PasswordFile -PathType Leaf)) {
+    $AdminSecret = Read-Host '请设置网页管理员口令' -AsSecureString
+    $env:ATTENDANCE_ADMIN_PASSWORD = [System.Net.NetworkCredential]::new('', $AdminSecret).Password
 }
 if (-not $env:ATTENDANCE_QUERY_TOKEN -or $env:ATTENDANCE_QUERY_TOKEN.Length -lt 16) {
     $env:ATTENDANCE_QUERY_TOKEN = Read-Host '请设置只读查询令牌（至少 16 位字符，且与管理员口令不同）'

@@ -9,10 +9,10 @@
 {% if error %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
 {% if binding_code %}
 <p class="notice notice-saved" role="status">
-    设备 <strong>{{ binding_device_id }}</strong> 绑定码（仅显示一次；不设时间过期，激活或重发后作废）：
+    设备 <strong>{{ binding_device_id }}</strong> 的六位绑定码（仅显示一次，连续输错五次需重发）：
     <code class="binding-code">{{ binding_code }}</code>
 </p>
-<p class="secondary">板端串口执行：<code>cam-activate {{ binding_device_id }} {{ binding_code }}</code></p>
+<p class="secondary">在终端上长按 BOOT，手机连上终端热点后打开 <code>http://192.168.4.1/</code>，在绑定表单填入设备编号和上面的绑定码。</p>
 {% endif %}
 <form class="panel form-grid" method="post" action="{{ root_path }}/devices">
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -88,11 +88,11 @@
                 <button type="submit" class="btn-outline">重发绑定码</button>
             </form>
             <form method="post" action="{{ root_path }}/devices" class="inline-form"
-                  onsubmit="return confirm('确认停用设备 {{ d.device_id }}？旧令牌将立即失效。');">
+                  onsubmit="return confirm('确认删除此设备？旧绑定将失效，历史打卡记录会保留。');">
                 <input type="hidden" name="csrf" value="{{ csrf }}">
                 <input type="hidden" name="device_id" value="{{ d.device_id }}">
-                <input type="hidden" name="action" value="disable">
-                <button type="submit" class="btn-outline">停用</button>
+                <input type="hidden" name="action" value="delete">
+                <button type="submit" class="btn-danger">删除</button>
             </form>
             {% else %}
             <span class="muted">系统内置</span>

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}成员录入邀请{% endblock %}
+{% block content %}
+<section class="panel form-grid">
+    <h1>成员录入邀请</h1>
+    {% if error %}
+    <p role="alert">{{ error }}</p>
+    {% else %}
+    <p>请复制链接发给一位成员。链接 24 小时内有效，成功提交后作废。</p>
+    <label>邀请链接
+        <input id="invite-url" readonly value="{{ invite_path }}">
+    </label>
+    <script>
+        const invite = document.getElementById("invite-url");
+        invite.value = new URL(invite.value, window.location.origin).href;
+    </script>
+    {% endif %}
+    <a href="{{ root_path }}/members">返回成员名册</a>
+</section>
+{% endblock %}
