@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}成员录入邀请{% endblock %}
+{% block content %}
+<section class="panel invite-result">
+    <h1>成员录入邀请</h1>
+    {% if error %}
+    <p class="notice notice-error" role="alert">{{ error }}</p>
+    {% elif invites | length == 1 and invites[0].kind == 'generic' %}
+    <p>这是通用链接，有效期内多人都可以打开并自行填写姓名。到期或作废后失效。</p>
+    {% elif invites | length == 1 %}
+    <p>请把链接或二维码发给 {{ invites[0].locked_name }}。打开后姓名已固定，提交成功后这条链接作废。</p>
+    {% else %}
+    <p>已按名单生成 {{ invites | length }} 条专属链接。每人一条，打开后姓名固定。</p>
+    {% endif %}
+    {% if invites %}
+    <div class="invite-grid">
+        {% for invite in invites %}
+        <article class="invite-card">
+            <p class="invite-kind">{{ invite.kind_label }} · {{ invite.target_label }}</p>
+            <p class="secondary">{{ invite.expires_label }} 到期</p>
+            <label>邀请链接
+                <input class="invite-url" readonly value="{{ invite.invite_url }}">
+            </label>
+            <img class="invite-qr" src="{{ invite.qr_path }}" alt="{{ invite.target_label }} 的录入二维码" width="180" height="180">
+            <div class="form-actions">
+                <button type="button" class="btn-outline copy-invite" data-url="{{ invite.invite_url }}">复制链接</button>
+                <a class="btn-outline" href="{{ invite.qr_path }}" download="enroll-{{ invite.locked_name or 'shared' }}.png">下载二维码</a>
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+    {% endif %}
+    <a href="{{ root_path }}/members">返回成员名册</a>
+</section>
+<script>
+    document.querySelectorAll(".invite-url").forEach((input) => {
+        const button = input.closest(".invite-card").querySelector(".copy-invite");
+        input.value = new URL(button.dataset.url, window.location.origin).href;
+        button.dataset.url = input.value;
+    });
+    document.querySelectorAll(".copy-invite").forEach((button) => {
+        button.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(button.dataset.url);
+                button.textContent = "已复制";
+            } catch (error) {
+                button.textContent = "请手动复制";
+            }
+        });
+    });
+</script>
+{% endblock %}

@@ -1,6 +1,57 @@
 {% extends "base.html" %}
 {% block title %}成员名册{% endblock %}
 {% block content %}
+<form class="panel form-grid invite-panel" id="invite-form" method="post" action="{{ root_path }}/members/invite">
+    <h2>邀请成员自行录入</h2>
+    {% if invite_devices %}
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>录入终端
+        <select name="device_id" id="invite-device" required>
+            {% for device in invite_devices %}<option value="{{ device }}">{{ device }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>生效周期
+        <select name="validity" id="invite-validity">
+            <option value="1h">1 小时</option>
+            <option value="24h" selected>24 小时</option>
+            <option value="3d">3 天</option>
+            <option value="7d">7 天</option>
+        </select>
+    </label>
+    <p class="secondary">勾选下方名单后生成对应成员的专属链接；不勾选则生成通用链接，有效期内多人都可以使用。</p>
+    <div class="form-actions">
+        <button class="primary" type="submit">生成链接</button>
+    </div>
+    {% else %}
+    <p>请先在<a href="{{ root_path }}/devices">设备管理</a>绑定一台终端。</p>
+    {% endif %}
+</form>
+{% if invites %}
+<section class="panel invite-active" aria-label="当前有效邀请">
+    <h2>当前有效邀请</h2>
+    <div class="invite-grid">
+        {% for invite in invites %}
+        <article class="invite-card">
+            <p class="invite-kind">{{ invite.kind_label }} · {{ invite.target_label }}</p>
+            <p class="secondary">{{ invite.expires_label }} 到期</p>
+            <label>链接
+                <input class="invite-url" readonly value="{{ invite.invite_url }}">
+            </label>
+            <img class="invite-qr" src="{{ invite.qr_path }}" alt="{{ invite.target_label }} 的录入二维码" width="148" height="148">
+            <div class="form-actions">
+                <button type="button" class="btn-outline copy-invite" data-url="{{ invite.invite_url }}">复制链接</button>
+                <a class="btn-outline" href="{{ invite.qr_path }}" download="enroll-{{ invite.locked_name or 'shared' }}.png">下载二维码</a>
+                <form method="post" action="{{ root_path }}/members/invite-revoke">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <input type="hidden" name="digest" value="{{ invite.digest }}">
+                    <button type="submit" class="btn-danger">作废</button>
+                </form>
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 <div class="page-heading">
     <h1>成员名册</h1>
     <span class="local-time">{{ members | length }} 位成员</span>
@@ -13,12 +64,23 @@
         <table class="data-table">
             <caption class="visually-hidden">成员名册</caption>
             <thead>
-                <tr><th scope="col">姓名</th>
-                    <th scope="col">状态</th><th scope="col">操作</th><th scope="col" class="row-delete-cell" aria-label="删除"></th></tr>
+                <tr>
+                    {% if invite_devices %}<th scope="col">选择</th>{% endif %}
+                    <th scope="col">姓名</th>
+                    <th scope="col">状态</th><th scope="col">操作</th><th scope="col" class="row-delete-cell" aria-label="删除"></th>
+                </tr>
             </thead>
             <tbody>
             {% for member in members %}
                 <tr data-user-id="{{ member.user_id }}">
+                    {% if invite_devices %}
+                    <td data-label="选择">
+                        {% if member.active %}
+                        <input type="checkbox" name="user_ids" value="{{ member.user_id }}" form="invite-form"
+                               aria-label="选择 {{ member.name }}">
+                        {% endif %}
+                    </td>
+                    {% endif %}
                     <td data-label="姓名"><strong>{{ member.name }}</strong></td>
                     <td data-label="状态">
                         {% if member.active %}
@@ -28,8 +90,19 @@
                         {% endif %}
                     </td>
                     <td data-label="操作">
-                        <a class="btn-outline" href="{{ root_path }}/members?edit={{ member.user_id | urlencode }}"
-                           aria-label="编辑 {{ member.name }}">编辑</a>
+                        <div class="row-actions">
+                            <a class="btn-outline" href="{{ root_path }}/members?edit={{ member.user_id | urlencode }}"
+                               aria-label="编辑 {{ member.name }}">编辑</a>
+                            {% if invite_devices and member.active %}
+                            <form method="post" action="{{ root_path }}/members/invite-one" class="invite-one-form">
+                                <input type="hidden" name="csrf" value="{{ csrf }}">
+                                <input type="hidden" name="user_id" value="{{ member.user_id }}">
+                                <input type="hidden" name="invite_device_id" value="{{ invite_devices[0] }}">
+                                <input type="hidden" name="validity" value="24h">
+                                <button type="submit" class="btn-outline">生成链接</button>
+                            </form>
+                            {% endif %}
+                        </div>
                     </td>
                     <td data-label="删除" class="row-delete-cell">
                         <form method="post" action="{{ root_path }}/members/delete"
@@ -41,7 +114,7 @@
                     </td>
                 </tr>
                 {% else %}
-                <tr class="empty-row"><td colspan="4">暂无成员。添加成员后即可接收该成员的打卡记录。</td></tr>
+                <tr class="empty-row"><td colspan="{{ 5 if invite_devices else 4 }}">暂无成员。添加成员后即可接收该成员的打卡记录。</td></tr>
                 {% endfor %}
             </tbody>
         </table>
@@ -55,8 +128,18 @@
             <input type="hidden" name="user_id" value="{{ selected.user_id if selected else '' }}">
             {% endif %}
             <label>姓名
-                <input name="name" maxlength="80" value="{{ selected.name if selected else '' }}" required>
+                <span class="name-with-action">
+                    <input name="name" maxlength="80" value="{{ selected.name if selected else '' }}" required>
+                    {% if invite_devices %}
+                    <button type="submit" class="btn-outline" formmethod="post" formenctype="application/x-www-form-urlencoded"
+                            formaction="{{ root_path }}/members/invite-one">生成链接</button>
+                    {% endif %}
+                </span>
             </label>
+            {% if invite_devices %}
+            <input type="hidden" name="invite_device_id" value="{{ invite_devices[0] }}" class="invite-one-device">
+            <input type="hidden" name="validity" value="24h" class="invite-one-validity">
+            {% endif %}
             {% if editing %}
             <label>状态
                 <select name="active">
@@ -90,4 +173,36 @@
         </form>
     </section>
 </div>
+<script>
+    const deviceSelect = document.getElementById("invite-device");
+    const validitySelect = document.getElementById("invite-validity");
+    function syncInviteFields() {
+        document.querySelectorAll(".invite-one-form").forEach((form) => {
+            if (deviceSelect) form.invite_device_id.value = deviceSelect.value;
+            if (validitySelect) form.validity.value = validitySelect.value;
+        });
+        document.querySelectorAll(".invite-one-device").forEach((input) => {
+            if (deviceSelect) input.value = deviceSelect.value;
+        });
+        document.querySelectorAll(".invite-one-validity").forEach((input) => {
+            if (validitySelect) input.value = validitySelect.value;
+        });
+    }
+    deviceSelect && deviceSelect.addEventListener("change", syncInviteFields);
+    validitySelect && validitySelect.addEventListener("change", syncInviteFields);
+    syncInviteFields();
+    document.querySelectorAll(".copy-invite").forEach((button) => {
+        button.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(button.dataset.url);
+                button.textContent = "已复制";
+            } catch (error) {
+                button.textContent = "请手动复制";
+            }
+        });
+    });
+    document.querySelectorAll(".invite-url").forEach((input) => {
+        input.value = new URL(input.value, window.location.origin).href;
+    });
+</script>
 {% endblock %}

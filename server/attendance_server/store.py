@@ -15,9 +15,18 @@ from .models import DeviceEvent, RecordFilters, SHANGHAI, utc_text
 
 PAGE_SIZE = 25
 MAX_ENROLL_PHOTOS = 10
+MAX_ENROLL_PHOTO_BYTES = 10 * 1024 * 1024
 DEFAULT_COOLDOWN_SECONDS = 30
 MIN_COOLDOWN_SECONDS = 1
 MAX_COOLDOWN_SECONDS = 3600
+MAX_BINDING_CODE_ATTEMPTS = 5
+INVITE_VALIDITY = {
+    "1h": timedelta(hours=1),
+    "24h": timedelta(hours=24),
+    "3d": timedelta(days=3),
+    "7d": timedelta(days=7),
+}
+INVITE_KINDS = ("once", "single", "generic")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS members (
@@ -89,6 +98,10 @@ class AttendanceStore:
             with conn:
                 conn.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}")
                 migrate(conn, self.schedule)
+                conn.execute("""CREATE TABLE IF NOT EXISTS member_invites (
+                    digest TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(device_id),
+                    expires_at TEXT NOT NULL)""")
+                self._ensure_invite_columns(conn)
 
     def register_device(self, device_id: str, token: str) -> None:
         with self.connect() as conn:
@@ -292,7 +305,7 @@ class AttendanceStore:
     def devices(self):
         with self.connect() as conn:
             rows = conn.execute("""SELECT device_id,status,expires_at,check_in_window,check_out_window FROM devices
-                    WHERE status!='internal' ORDER BY device_id""")
+                    WHERE status NOT IN ('internal','deleted') ORDER BY device_id""")
             items = []
             for r in rows:
                 arrival = window(r["check_in_window"]) if r["check_in_window"] else self.schedule.arrival
@@ -318,7 +331,7 @@ class AttendanceStore:
         with self.connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT status, check_in_window, check_out_window FROM devices WHERE device_id = ? AND status != 'internal'",
+                "SELECT status, check_in_window, check_out_window FROM devices WHERE device_id = ? AND status NOT IN ('internal','deleted')",
                 (device_id,),
             ).fetchone()
             if not row:
@@ -341,7 +354,7 @@ class AttendanceStore:
         with self.connect() as conn:
             return [r[0] for r in conn.execute("""
                 SELECT device_id FROM (
-                    SELECT device_id FROM devices WHERE status!='internal'
+                    SELECT device_id FROM devices WHERE status NOT IN ('internal','deleted')
                     UNION
                     SELECT DISTINCT device_id FROM events
                 ) ORDER BY device_id""")]
@@ -392,7 +405,7 @@ class AttendanceStore:
 
     @staticmethod
     def normalize_enroll_photo(raw_bytes: bytes) -> bytes:
-        if not raw_bytes or len(raw_bytes) > 10 * 1024 * 1024:
+        if not raw_bytes or len(raw_bytes) > MAX_ENROLL_PHOTO_BYTES:
             raise OperationError(422, "invalid_photo_size")
         try:
             with Image.open(io.BytesIO(raw_bytes)) as img:
@@ -401,7 +414,7 @@ class AttendanceStore:
                 out = io.BytesIO()
                 img.save(out, format="JPEG", quality=88, progressive=False, optimize=False, subsampling=0)
                 return out.getvalue()
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
+        except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
             raise OperationError(422, "invalid_photo") from exc
 
     def _delete_photo_file(self, rel_name: str) -> None:
@@ -411,7 +424,127 @@ class AttendanceStore:
         if target.is_relative_to(self.photo_dir.resolve()) and target.is_file():
             target.unlink(missing_ok=True)
 
-    def enqueue_enroll_batch(self, device_id: str, user_id: str, photos: Sequence[bytes]) -> list[int]:
+    def _ensure_invite_columns(self, conn: sqlite3.Connection) -> None:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(member_invites)")}
+        additions = {
+            "token": "ALTER TABLE member_invites ADD COLUMN token TEXT NOT NULL DEFAULT ''",
+            "kind": "ALTER TABLE member_invites ADD COLUMN kind TEXT NOT NULL DEFAULT 'once'",
+            "user_id": "ALTER TABLE member_invites ADD COLUMN user_id TEXT NOT NULL DEFAULT ''",
+            "locked_name": "ALTER TABLE member_invites ADD COLUMN locked_name TEXT NOT NULL DEFAULT ''",
+            "created_at": "ALTER TABLE member_invites ADD COLUMN created_at TEXT NOT NULL DEFAULT ''",
+            "revoked": "ALTER TABLE member_invites ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0",
+            "used_at": "ALTER TABLE member_invites ADD COLUMN used_at TEXT NOT NULL DEFAULT ''",
+        }
+        for column, sql in additions.items():
+            if column not in cols:
+                conn.execute(sql)
+
+    def find_active_members_by_name(self, name: str) -> list[dict]:
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT user_id, name, spoken_name, active FROM members WHERE active=1 AND name=? ORDER BY user_id",
+                (name,),
+            )]
+
+    def issue_member_invite(self, device_id: str, *, kind: str = "generic", user_id: str = "",
+                            validity: str = "24h") -> dict:
+        if kind not in ("single", "generic"):
+            raise OperationError(422, "invalid_invite_kind")
+        ttl = INVITE_VALIDITY.get(validity)
+        if ttl is None:
+            raise OperationError(422, "invalid_invite_validity")
+        token = secrets.token_urlsafe(24)
+        digest = token_digest(token)
+        expires_at = utc_text(datetime.now(UTC) + ttl)
+        created_at = now_text()
+        locked_name = ""
+        with self.connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._ensure_invite_columns(conn)
+            if not conn.execute("SELECT 1 FROM devices WHERE device_id=? AND status='active'", (device_id,)).fetchone():
+                raise OperationError(404, "unknown_device")
+            if kind == "single":
+                member = conn.execute(
+                    "SELECT user_id, name, active FROM members WHERE user_id=?", (user_id,)
+                ).fetchone()
+                if not member or not member["active"]:
+                    raise OperationError(404, "unknown_member")
+                locked_name = member["name"]
+                conn.execute(
+                    "UPDATE member_invites SET revoked=1 WHERE kind='single' AND user_id=? AND revoked=0 AND used_at=''",
+                    (user_id,),
+                )
+            conn.execute(
+                """INSERT INTO member_invites(
+                       digest, device_id, expires_at, token, kind, user_id, locked_name, created_at, revoked, used_at)
+                   VALUES (?,?,?,?,?,?,?,?,0,'')""",
+                (digest, device_id, expires_at, token, kind, user_id if kind == "single" else "",
+                 locked_name, created_at),
+            )
+        return {
+            "token": token, "digest": digest, "kind": kind, "device_id": device_id,
+            "user_id": user_id if kind == "single" else "", "locked_name": locked_name,
+            "expires_at": expires_at, "validity": validity,
+        }
+
+    def get_member_invite(self, token: str) -> dict | None:
+        with self.connect() as conn:
+            self._ensure_invite_columns(conn)
+            row = conn.execute(
+                """SELECT i.*, d.status AS device_status
+                   FROM member_invites i JOIN devices d USING(device_id)
+                   WHERE i.digest=?""",
+                (token_digest(token),),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def member_invite_available(self, token: str) -> bool:
+        invite = self.get_member_invite(token)
+        if not invite:
+            return False
+        if invite["revoked"] or invite["device_status"] != "active" or invite["expires_at"] <= now_text():
+            return False
+        if invite["kind"] in ("once", "single") and invite["used_at"]:
+            return False
+        if invite["kind"] == "single":
+            member = self.get_member(invite["user_id"])
+            if not member or not member["active"]:
+                return False
+        return True
+
+    def list_member_invites(self) -> list[dict]:
+        with self.connect() as conn:
+            self._ensure_invite_columns(conn)
+            rows = conn.execute(
+                """SELECT digest, token, kind, user_id, locked_name, device_id, expires_at, created_at, revoked, used_at
+                   FROM member_invites
+                   WHERE revoked=0 AND expires_at>? AND (kind='generic' OR used_at='')
+                   ORDER BY created_at DESC, digest""",
+                (now_text(),),
+            ).fetchall()
+        return [dict(row) for row in rows if row["token"]]
+
+    def revoke_member_invite(self, digest: str) -> bool:
+        with self.connect() as conn, conn:
+            self._ensure_invite_columns(conn)
+            updated = conn.execute(
+                "UPDATE member_invites SET revoked=1 WHERE digest=? AND revoked=0", (digest,)
+            )
+            return updated.rowcount == 1
+
+    def enroll_invited_member(self, token: str, name: str, photos: Sequence[bytes]) -> str:
+        invite = self.get_member_invite(token)
+        if not invite or not self.member_invite_available(token):
+            raise OperationError(410, "invite_expired")
+        if invite["kind"] == "single":
+            user_id = invite["user_id"]
+        else:
+            user_id = f"m-{secrets.token_hex(12)}"
+        self.enqueue_enroll_batch("", user_id, photos, invitation=(token, name))
+        return user_id
+
+    def enqueue_enroll_batch(self, device_id: str, user_id: str, photos: Sequence[bytes],
+                             *, invitation: tuple[str, str] | None = None) -> list[int]:
         if not 1 <= len(photos) <= MAX_ENROLL_PHOTOS:
             raise OperationError(422, f"请上传 1 至 {MAX_ENROLL_PHOTOS} 张人脸照片。")
         jpegs = [self.normalize_enroll_photo(raw) for raw in photos]
@@ -420,6 +553,42 @@ class AttendanceStore:
         try:
             with self.connect() as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
+                if invitation is not None:
+                    token, name = invitation
+                    self._ensure_invite_columns(conn)
+                    invite = conn.execute(
+                        """SELECT digest, device_id, expires_at, kind, user_id, locked_name, revoked, used_at
+                           FROM member_invites WHERE digest=?""",
+                        (token_digest(token),),
+                    ).fetchone()
+                    if (invite is None or invite["revoked"] or invite["expires_at"] <= now_text()
+                            or (invite["kind"] in ("once", "single") and invite["used_at"])):
+                        raise OperationError(410, "invite_expired")
+                    device_id = invite["device_id"]
+                    if not conn.execute("SELECT 1 FROM devices WHERE device_id=? AND status='active'", (device_id,)).fetchone():
+                        raise OperationError(410, "invite_device_unavailable")
+                    if invite["kind"] == "single":
+                        user_id = invite["user_id"]
+                        member = conn.execute(
+                            "SELECT active, name FROM members WHERE user_id=?", (user_id,)
+                        ).fetchone()
+                        if not member or not member["active"]:
+                            raise OperationError(410, "invite_expired")
+                        conn.execute(
+                            "UPDATE member_invites SET used_at=? WHERE digest=? AND used_at=''",
+                            (now_text(), invite["digest"]),
+                        )
+                    else:
+                        if conn.execute(
+                            "SELECT 1 FROM members WHERE active=1 AND name=? LIMIT 1", (name,)
+                        ).fetchone():
+                            raise OperationError(409, "duplicate_member_name")
+                        conn.execute("INSERT INTO members(user_id,name,spoken_name) VALUES (?,?,?)", (user_id, name, name))
+                        if invite["kind"] == "once":
+                            conn.execute(
+                                "UPDATE member_invites SET used_at=? WHERE digest=? AND used_at=''",
+                                (now_text(), invite["digest"]),
+                            )
                 member = conn.execute("SELECT active FROM members WHERE user_id=?", (user_id,)).fetchone()
                 if not member or not member["active"]:
                     raise OperationError(422, "active_member_required")
@@ -518,25 +687,55 @@ class AttendanceStore:
             )
         return seconds
 
+    def delete_device(self, device_id: str) -> None:
+        if device_id == MANUAL_DEVICE:
+            raise OperationError(422, "reserved_device")
+        with self.connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            # Keep the device key referenced by attendance history.
+            updated = conn.execute("""UPDATE devices SET status='deleted', token_digest=?, code_digest=NULL,
+                expires_at=NULL, code_attempts=0, managed_by_admin=1
+                WHERE device_id=? AND status NOT IN ('internal','deleted')""", (secrets.token_hex(32), device_id))
+            if not updated.rowcount:
+                raise OperationError(404, "unknown_device")
+            conn.execute("DELETE FROM member_invites WHERE device_id=?", (device_id,))
+            photo_paths = [row[0] for row in conn.execute(
+                "SELECT photo_path FROM enroll_commands WHERE device_id=? AND status!='done' AND photo_path!=''",
+                (device_id,),
+            )]
+            for table in ("commands", "delete_commands"):
+                conn.execute(f"""UPDATE {table} SET status='done', reason='device_deleted'
+                    WHERE device_id=? AND status!='done'""", (device_id,))
+            conn.execute("""UPDATE enroll_commands SET status='done', reason='device_deleted', photo_path=''
+                WHERE device_id=? AND status!='done'""", (device_id,))
+        for path in photo_paths:
+            self._delete_photo_file(path)
+
     def issue_code(self, device_id, action):
         if device_id == MANUAL_DEVICE:
             raise OperationError(422, "reserved_device")
-        code = secrets.token_urlsafe(18)
         # Binding codes do not expire by time; they remain one-time until activate/reissue/disable.
         expires = None
         with self.connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT status FROM devices WHERE device_id=?", (device_id,)).fetchone()
+            row = conn.execute("SELECT status,code_digest FROM devices WHERE device_id=?", (device_id,)).fetchone()
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            while row and token_digest(code) == row["code_digest"]:
+                code = f"{secrets.randbelow(1_000_000):06d}"
             if action == "register":
-                if row:
+                if row and row["status"] != "deleted":
                     raise OperationError(409, "device_exists")
                 conn.execute("""INSERT INTO devices(device_id,token_digest,status,code_digest,expires_at,managed_by_admin)
-                    VALUES (?,?,'pending',?,?,1)""", (device_id, secrets.token_hex(32), token_digest(code), expires))
+                    VALUES (?,?,'pending',?,?,1)
+                    ON CONFLICT(device_id) DO UPDATE SET status='pending', token_digest=excluded.token_digest,
+                        code_digest=excluded.code_digest, expires_at=excluded.expires_at, code_attempts=0,
+                        check_in_window='', check_out_window=''""",
+                    (device_id, secrets.token_hex(32), token_digest(code), expires))
             else:
-                if not row:
+                if not row or row["status"] == "deleted":
                     raise OperationError(404, "unknown_device")
                 status = "disabled" if action == "disable" else "pending"
-                conn.execute("""UPDATE devices SET status=?,token_digest=?,code_digest=?,expires_at=?,managed_by_admin=1
+                conn.execute("""UPDATE devices SET status=?,token_digest=?,code_digest=?,expires_at=?,code_attempts=0,managed_by_admin=1
                     WHERE device_id=?""", (status, secrets.token_hex(32), None if action=="disable" else token_digest(code),
                                            None if action=="disable" else expires, device_id))
         return (code, expires) if action != "disable" else (None, None)
@@ -545,12 +744,17 @@ class AttendanceStore:
         token = secrets.token_urlsafe(32)
         with self.connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            updated = conn.execute("""UPDATE devices SET status='active',token_digest=?,code_digest=NULL,expires_at=NULL
-                WHERE device_id=? AND status='pending' AND code_digest=?
+            now = now_text()
+            updated = conn.execute("""UPDATE devices SET status='active',token_digest=?,code_digest=NULL,expires_at=NULL,code_attempts=0
+                WHERE device_id=? AND status='pending' AND code_digest=? AND code_attempts<?
                   AND (expires_at IS NULL OR expires_at>?)""",
-                (token_digest(token), device_id, token_digest(code), now_text()))
+                (token_digest(token), device_id, token_digest(code), MAX_BINDING_CODE_ATTEMPTS, now))
             if not updated.rowcount:
-                raise OperationError(403, "invalid_or_expired_code")
+                conn.execute("""UPDATE devices SET code_attempts=code_attempts+1
+                    WHERE device_id=? AND status='pending' AND code_digest IS NOT NULL AND code_attempts<?
+                      AND (expires_at IS NULL OR expires_at>?)""", (device_id, MAX_BINDING_CODE_ATTEMPTS, now))
+        if not updated.rowcount:
+            raise OperationError(403, "invalid_or_expired_code")
         return token
 
     def commands(self, device_id):

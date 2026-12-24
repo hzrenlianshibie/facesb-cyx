@@ -15,15 +15,17 @@ from pydantic import TypeAdapter, ValidationError
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .config import DEMO_MEMBERS, DEMO_PASSWORD, Settings
+from .config import DEMO_MEMBERS, DEMO_PASSWORD, DEMO_USERNAME, Settings
 from .rules import LABELS
 from .responses import device_response
 from .models import Activation, CommandAck, SHANGHAI, EventBatch, Identifier, RecordFilters, local_stamp, utc_text
-from .store import AttendanceStore, OperationError
+from .invite_qr import invite_qr_png
+from .store import INVITE_VALIDITY, MAX_ENROLL_PHOTOS, MAX_ENROLL_PHOTO_BYTES, AttendanceStore, OperationError
 
 HERE = Path(__file__).resolve().parent
 BearerCredentials = Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))]
 TIME_LABELS = {"synced": "已校时", "backfilled": "已补正", "untrusted": "待核对"}
+MAX_INVITE_PHOTO_BYTES = 50 * 1024 * 1024
 
 
 class LoginRequired(Exception):
@@ -79,6 +81,17 @@ def create_app(settings: Settings) -> FastAPI:
     def app_url(path: str) -> str:
         return f"{settings.root_path}{path}" if settings.root_path else path
 
+    @app.middleware("http")
+    async def limit_member_upload(request: Request, call_next):
+        path = request.scope["path"].removeprefix(settings.root_path)
+        if request.method == "POST" and path.startswith("/enroll/"):
+            length = request.headers.get("content-length", "")
+            if not length.isascii() or not length.isdecimal() or len(length) > 8:
+                return JSONResponse({"detail": "需要固定的上传长度。"}, status_code=411)
+            if int(length) > MAX_INVITE_PHOTO_BYTES + 64 * 1024:
+                return JSONResponse({"detail": "照片总大小不能超过 50 MB。"}, status_code=413)
+        return await call_next(request)
+
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
@@ -89,6 +102,159 @@ def create_app(settings: Settings) -> FastAPI:
             context={"demo": settings.demo, "csrf": csrf_token(request), **context},
             headers={"Cache-Control": "no-store"},
         )
+
+    def public_origin(request: Request) -> str:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+        host = request.headers.get("x-forwarded-host", request.headers.get("host", request.url.netloc))
+        host = host.split(",")[0].strip()
+        if proto not in ("http", "https"):
+            proto = request.url.scheme
+        return f"{proto}://{host}"
+
+    def invite_view(request: Request, invite: dict) -> dict:
+        path = app_url("/enroll/" + invite["token"])
+        return {
+            **invite,
+            "invite_path": path,
+            "invite_url": public_origin(request) + path,
+            "qr_path": app_url("/members/invite-qr/" + invite["token"] + ".png"),
+            "expires_label": local_stamp(invite["expires_at"]),
+            "kind_label": {"single": "单人链接", "generic": "通用链接", "once": "一次性链接"}.get(invite["kind"], invite["kind"]),
+            "target_label": invite["locked_name"] or "未指定姓名，打开后自行填写",
+        }
+
+    def render_invites(request: Request, invites: list[dict], *, status: int = 200, error: str = ""):
+        return render(request, "member_invite.html", status=status, error=error,
+                      invites=[invite_view(request, item) for item in invites])
+
+    def default_invite_device() -> str:
+        devices = [d["device_id"] for d in store.devices() if d["status"] == "active"]
+        return devices[0] if devices else ""
+
+    def validate_member_name(name: str) -> str | None:
+        name = name.strip()
+        if not name:
+            return "请输入姓名。"
+        if len(name) > 80 or len(name.encode("utf-8")) > 64 or any(ord(char) < 32 or ord(char) == 127 for char in name):
+            return "姓名过长或含控制字符，请使用 21 个汉字以内的姓名。"
+        return None
+
+    @app.post("/members/invite", dependencies=[Depends(require_admin)])
+    def create_member_invite(request: Request, csrf: Annotated[str, Form()],
+                             device_id: Annotated[Identifier, Form()],
+                             validity: Annotated[str, Form()] = "24h",
+                             user_ids: Annotated[list[str], Form()] = []):
+        check_csrf(request, csrf)
+        if validity not in INVITE_VALIDITY:
+            return render_invites(request, [], status=422, error="请选择有效的生效周期。")
+        selected = [item.strip() for item in user_ids if item and item.strip()]
+        try:
+            if selected:
+                invites = [store.issue_member_invite(device_id, kind="single", user_id=user_id, validity=validity)
+                           for user_id in selected]
+            else:
+                invites = [store.issue_member_invite(device_id, kind="generic", validity=validity)]
+        except OperationError as exc:
+            message = "请先绑定并启用一台终端。" if exc.status == 404 else "无法生成邀请链接。"
+            if str(exc) == "unknown_member":
+                message = "所选成员不存在或已停用。"
+            return render_invites(request, [], status=exc.status, error=message)
+        return render_invites(request, invites)
+
+    @app.post("/members/invite-one", dependencies=[Depends(require_admin)])
+    def create_one_member_invite(request: Request, csrf: Annotated[str, Form()],
+                                 validity: Annotated[str, Form()] = "24h",
+                                 device_id: Annotated[str, Form()] = "",
+                                 invite_device_id: Annotated[str, Form()] = "",
+                                 user_id: Annotated[str, Form()] = "",
+                                 name: Annotated[str, Form()] = ""):
+        check_csrf(request, csrf)
+        device_id = invite_device_id.strip() or device_id.strip() or default_invite_device()
+        if validity not in INVITE_VALIDITY:
+            return member_page(request, error="请选择有效的生效周期。", status=422)
+        if not device_id:
+            return member_page(request, error="请先绑定并启用一台终端。", status=404)
+        user_id, name = user_id.strip(), name.strip()
+        try:
+            if not user_id:
+                error = validate_member_name(name)
+                if error:
+                    return member_page(request, error=error, status=422)
+                existing = store.find_active_members_by_name(name)
+                if len(existing) > 1:
+                    return member_page(request, error="名册里有多位同名成员，请在对应行点击生成链接。", status=409)
+                if existing:
+                    user_id = existing[0]["user_id"]
+                else:
+                    user_id = f"m-{secrets.token_hex(4)}"
+                    if not store.save_member(user_id, name, name, editing=False, active=True):
+                        return member_page(request, error="无法保存该成员，请重试。", status=409)
+            invite = store.issue_member_invite(device_id, kind="single", user_id=user_id, validity=validity)
+        except OperationError as exc:
+            message = "请先绑定并启用一台终端。" if str(exc) == "unknown_device" else "无法生成该成员的邀请链接。"
+            return member_page(request, error=message, status=exc.status)
+        return render_invites(request, [invite])
+
+    @app.post("/members/invite-revoke", dependencies=[Depends(require_admin)])
+    def revoke_member_invite(request: Request, csrf: Annotated[str, Form()],
+                             digest: Annotated[str, Form()]):
+        check_csrf(request, csrf)
+        store.revoke_member_invite(digest.strip())
+        return RedirectResponse(app_url("/members"), status_code=303)
+
+    @app.get("/members/invite-qr/{token}.png", dependencies=[Depends(require_admin)])
+    def member_invite_qr(request: Request, token: str):
+        invite = store.get_member_invite(token)
+        if not invite or not invite.get("token") or not store.member_invite_available(token):
+            raise HTTPException(404, "invite_qr_unavailable")
+        url = public_origin(request) + app_url("/enroll/" + invite["token"])
+        return Response(content=invite_qr_png(url), media_type="image/png",
+                        headers={"Cache-Control": "no-store"})
+
+    @app.get("/enroll/{token}", response_class=HTMLResponse)
+    def member_enroll_page(request: Request, token: str):
+        invite = store.get_member_invite(token)
+        available = store.member_invite_available(token)
+        locked_name = invite["locked_name"] if invite and invite["kind"] == "single" else ""
+        return render(request, "member_enroll.html", status=200 if available else 410, available=available,
+                      max_extra_photos=MAX_ENROLL_PHOTOS - 1, locked_name=locked_name,
+                      entered_name=locked_name)
+
+    @app.post("/enroll/{token}", response_class=HTMLResponse)
+    async def member_enroll(request: Request, token: str, csrf: Annotated[str, Form()],
+                            name: Annotated[str, Form(max_length=80)] = "", photo: UploadFile | None = File(None),
+                            photos: Annotated[list[UploadFile], File()] = []):
+        check_csrf(request, csrf)
+        invite = store.get_member_invite(token)
+        if not invite or not store.member_invite_available(token):
+            return render(request, "member_enroll.html", status=410, available=False)
+        locked_name = invite["locked_name"] if invite["kind"] == "single" else ""
+        name = locked_name or name.strip()
+        form_context = {"available": True, "max_extra_photos": MAX_ENROLL_PHOTOS - 1,
+                        "entered_name": name, "locked_name": locked_name}
+        name_error = validate_member_name(name)
+        if name_error:
+            return render(request, "member_enroll.html", status=422, error=name_error, **form_context)
+        if photo is None or not photo.filename:
+            return render(request, "member_enroll.html", status=422, error="请上传正脸照片。", **form_context)
+        files = [photo, *(item for item in photos if item.filename)]
+        if len(files) > MAX_ENROLL_PHOTOS:
+            return render(request, "member_enroll.html", status=422,
+                          error=f"请上传 1 至 {MAX_ENROLL_PHOTOS} 张人脸照片。", **form_context)
+        try:
+            images = [await item.read(MAX_ENROLL_PHOTO_BYTES + 1) for item in files]
+            if sum(map(len, images)) > MAX_INVITE_PHOTO_BYTES:
+                return render(request, "member_enroll.html", status=413, error="照片总大小不能超过 50 MB。", **form_context)
+            user_id = store.enroll_invited_member(token, name, images)
+        except OperationError as exc:
+            if exc.status == 410:
+                return render(request, "member_enroll.html", status=410, available=False)
+            if str(exc) == "duplicate_member_name":
+                return render(request, "member_enroll.html", status=409,
+                              error="这个姓名已经在名册中。如需补录照片，请联系管理员生成专属链接。", **form_context)
+            return render(request, "member_enroll.html", status=exc.status,
+                          error="请上传有效照片，每张不超过 10 MB。", **form_context)
+        return render(request, "member_enroll.html", submitted_id=user_id, locked_name=locked_name)
 
     def authenticated_device(auth: BearerCredentials) -> str:
         device_id = store.verify_device(auth.credentials) if auth else None
@@ -113,14 +279,21 @@ def create_app(settings: Settings) -> FastAPI:
     def login(request: Request):
         if request.session.get("admin"):
             return RedirectResponse(app_url("/"), status_code=303)
-        return render(request, "login.html", demo_password=DEMO_PASSWORD if settings.demo else None)
+        return render(request, "login.html",
+                      demo_username=DEMO_USERNAME if settings.demo else None,
+                      demo_password=DEMO_PASSWORD if settings.demo else None)
 
     @app.post("/login", response_class=HTMLResponse)
-    def submit_login(request: Request, password: Annotated[str, Form(max_length=512)],
+    def submit_login(request: Request,
+                     username: Annotated[str, Form(max_length=64)],
+                     password: Annotated[str, Form(max_length=512)],
                      csrf: Annotated[str, Form()]):
         check_csrf(request, csrf)
-        if not match_secret(password, settings.admin_password):
-            return render(request, "login.html", status=401, error="口令有误，请重试。",
+        user_ok = match_secret(username.strip(), settings.admin_username)
+        pass_ok = match_secret(password, settings.admin_password)
+        if not (user_ok and pass_ok):
+            return render(request, "login.html", status=401, error="账号或密码有误，请重试。",
+                          demo_username=DEMO_USERNAME if settings.demo else None,
                           demo_password=DEMO_PASSWORD if settings.demo else None)
         request.session.clear()
         request.session["admin"] = True
@@ -154,10 +327,14 @@ def create_app(settings: Settings) -> FastAPI:
 
     def member_page(request: Request, *, selected=None, editing=False, error=None, saved=False,
                     enrolled: str = "", enrolled_count: int = 0, status=200):
-        enroll_devices = [d["device_id"] for d in store.devices() if d["status"] in ("active", "pending")]
+        devices = store.devices()
+        enroll_devices = [d["device_id"] for d in devices if d["status"] in ("active", "pending")]
         return render(request, "members.html", active_page="members", members=store.list_members(),
                       selected=selected, editing=editing, error=error, saved=saved,
-                      enrolled=enrolled, enrolled_count=enrolled_count, enroll_devices=enroll_devices, status=status)
+                      enrolled=enrolled, enrolled_count=enrolled_count, enroll_devices=enroll_devices,
+                      invite_devices=[d["device_id"] for d in devices if d["status"] == "active"],
+                      invites=[invite_view(request, item) for item in store.list_member_invites()],
+                      invite_validity=INVITE_VALIDITY, status=status)
 
     @app.get("/members", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
     def members(request: Request, edit: Identifier | None = None, saved: bool = False,
@@ -290,9 +467,12 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/devices", dependencies=[Depends(require_admin)])
     def manage_device(request: Request, csrf: Annotated[str, Form()],
                       device_id: Annotated[Identifier, Form()],
-                      action: Annotated[Literal["register", "reissue", "disable"], Form()]):
+                      action: Annotated[Literal["register", "reissue", "disable", "delete"], Form()]):
         check_csrf(request, csrf)
         try:
+            if action == "delete":
+                store.delete_device(device_id)
+                return RedirectResponse(app_url("/devices"), status_code=303)
             code, expires = store.issue_code(device_id, action)
         except OperationError as exc:
             message = DEVICE_ACTION_ERRORS.get(str(exc), str(exc))

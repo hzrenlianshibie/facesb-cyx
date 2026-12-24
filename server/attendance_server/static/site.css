@@ -148,6 +148,44 @@ input::placeholder { color: #617687; }
 .login-panel { width: min(100%, 420px); padding: 28px; border-top: 4px solid var(--accent); }
 .login-panel h1 { font-size: 1.8rem; margin-bottom: 10px; }
 .login-panel .notice { margin: 12px 0; }
+.workspace-enroll { display: grid; place-items: start center; padding-top: clamp(28px, 6vh, 56px); }
+.enroll-panel { width: min(100%, 560px); padding: 28px 28px 26px; border-top: 4px solid var(--accent); }
+.enroll-kicker { margin: 0 0 8px; color: var(--accent); font-size: .78rem; font-weight: 700; letter-spacing: .08em; }
+.enroll-panel h1 { font-size: clamp(1.55rem, 3vw, 1.9rem); margin-bottom: 8px; }
+.enroll-lead { color: var(--muted); font-size: .92rem; line-height: 1.55; margin-bottom: 18px; }
+.enroll-form { display: grid; gap: 16px; }
+.enroll-name input { min-height: 44px; }
+.enroll-panel .notice { margin: 0 0 14px; }
+.upload-block { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: #f8fbfe; }
+.upload-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.upload-heading strong { font-size: .95rem; }
+.upload-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+    background: #e7f0fa; color: var(--accent); font-size: .75rem; font-weight: 700; }
+.upload-badge-optional { background: #eef3f7; color: var(--muted); }
+.upload-drop { position: relative; display: grid; gap: 4px; justify-items: center; text-align: center;
+    min-height: 108px; padding: 22px 16px; border: 1.5px dashed #9bb6ce; border-radius: 8px;
+    background: white; cursor: pointer; }
+.upload-drop:hover, .upload-drop:focus-within { border-color: var(--accent); background: var(--ice); }
+.upload-drop input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.upload-drop-title { font-weight: 700; color: var(--ink); }
+.upload-drop-meta { color: var(--muted); font-size: .82rem; font-weight: 400; }
+.preview-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.preview-item { margin: 0; display: grid; gap: 4px; }
+.preview-item img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: white; }
+.preview-item figcaption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .72rem; }
+.enroll-limit { margin: 0; }
+.enroll-submit { width: 100%; min-height: 44px; }
+.enroll-result { display: grid; gap: 10px; }
+.enroll-id { color: var(--muted); }
+.invite-panel, .invite-active, .invite-result { margin-bottom: 18px; padding: 18px; }
+.invite-active h2, .invite-panel h2, .invite-result h1 { margin-bottom: 8px; }
+.invite-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin: 14px 0; }
+.invite-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: #f8fbfe; }
+.invite-kind { font-weight: 700; }
+.invite-qr { width: 148px; height: 148px; background: white; border: 1px solid var(--line); border-radius: 6px; }
+.invite-result .invite-qr { width: 180px; height: 180px; }
+.name-with-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.members-layout .data-table input[type="checkbox"] { width: auto; min-height: 0; }
 code { font-family: Consolas, monospace; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -167,6 +205,8 @@ code { font-family: Consolas, monospace; }
     .header-actions { margin-bottom: 8px; gap: 12px; }
     .brand { margin-bottom: 8px; }
     .workspace { padding-top: 26px; }
+    .enroll-panel { padding: 22px 16px 20px; }
+    .upload-drop { min-height: 96px; padding: 18px 12px; }
     .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .data-table tbody tr { display: grid; padding: 9px 13px; }
     .data-table tbody tr:first-child { border-top: 0; }

@@ -4,12 +4,15 @@
 {% block content %}
 <section class="login-panel panel" aria-labelledby="login-heading">
     <h1 id="login-heading">管理员登录</h1>
-    {% if demo %}<p class="muted">演示口令 <code>{{ demo_password }}</code></p>{% endif %}
+    {% if demo %}<p class="muted">演示账号 <code>{{ demo_username }}</code> / 密码 <code>{{ demo_password }}</code></p>{% endif %}
     {% if error %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
     <form class="form-grid" method="post" action="{{ root_path }}/login">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>口令
-            <input type="password" name="password" autocomplete="current-password" required autofocus>
+        <label>登录账号
+            <input type="text" name="username" autocomplete="username" required autofocus maxlength="64">
+        </label>
+        <label>密码
+            <input type="password" name="password" autocomplete="current-password" required>
         </label>
         <button type="submit" class="primary">登录</button>
     </form>

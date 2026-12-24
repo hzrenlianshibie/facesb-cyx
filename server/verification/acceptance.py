@@ -61,7 +61,7 @@ def run(directory):
         get(READ,DEVICE,expected=401)
         get(ROSTER,QUERY,expected=401)
         csrf=field(get("/login"),"csrf")
-        home=get("/login",form=dict(csrf=csrf,password=DEMO_PASSWORD))
+        home=get("/login",form=dict(csrf=csrf,username="demo",password=DEMO_PASSWORD))
         csrf=field(home,"csrf")
         assert "DEMO-01" in get("/members")
         for i,label in enumerate(("已校时","已补正","待核对")):
@@ -154,7 +154,7 @@ def run(directory):
         assert get(COMMANDS,token)["commands"]==[]
         assert record("late")["total"]==1
         csrf=field(get("/login"),"csrf")
-        csrf=field(get("/login",form=dict(password=DEMO_PASSWORD,csrf=csrf)),"csrf")
+        csrf=field(get("/login",form=dict(username="demo",password=DEMO_PASSWORD,csrf=csrf)),"csrf")
         AttendanceStore(db).issue_code(device,"disable")
         get(ROSTER,token,expected=401)
         new_token=activate(AttendanceStore(db).issue_code(device,"reissue")[0])["device_token"]
@@ -165,7 +165,8 @@ def run(directory):
     with closing(sqlite3.connect(db)) as con, con:
         assert con.execute("PRAGMA integrity_check").fetchone()[0]=="ok" and not con.execute("PRAGMA foreign_key_check").fetchall()
         print("SQL schema",con.execute("PRAGMA user_version").fetchone()[0],"integrity ok, FK violations 0")
-    with live(directory,demo=False,environment={"ATTENDANCE_ADMIN_PASSWORD":"fixture-admin-local-only",
+    with live(directory,demo=False,environment={"ATTENDANCE_ADMIN_USERNAME":"fixture-admin",
+              "ATTENDANCE_ADMIN_PASSWORD":"fixture-admin-local-only",
               "ATTENDANCE_QUERY_TOKEN":"fixture-query-local-only","ATTENDANCE_DEVICE_ID":"PRIVATE-TEST",
               "ATTENDANCE_DEVICE_TOKEN":"fixture-device-local-only","ATTENDANCE_ALLOWED_HOSTS":"localhost,127.0.0.1,attendance.test"}) as (c,_,_):
         assert c.request(READ,"fixture-query-local-only",headers={"Host":"attendance.test"})["total"]==0

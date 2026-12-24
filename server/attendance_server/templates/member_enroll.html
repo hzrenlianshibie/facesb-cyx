@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}成员自助录入{% endblock %}
+{% block layout %} workspace-enroll{% endblock %}
+{% block content %}
+<section class="panel enroll-panel">
+    <p class="enroll-kicker">91 号人脸考勤</p>
+    <h1>成员自助录入</h1>
+    {% if submitted_id %}
+    <div class="enroll-result" role="status">
+        <p class="notice notice-saved">资料已提交，请等待考勤终端完成录入。</p>
+        <p class="enroll-id">成员编号 <code>{{ submitted_id }}</code></p>
+    </div>
+    {% elif available %}
+    {% if locked_name %}
+    <p class="enroll-lead">请为 {{ locked_name }} 上传人脸照片。姓名已由管理员填写，提交后由考勤终端完成录入。</p>
+    {% else %}
+    <p class="enroll-lead">请填写姓名并上传人脸照片。提交后由考勤终端完成录入，临时照片不会长期保存。</p>
+    {% endif %}
+    {% if error %}<p class="notice notice-error" role="alert">{{ error }}</p>{% endif %}
+    <form class="enroll-form" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="enroll-name">姓名
+            {% if locked_name %}
+            <input name="name" autocomplete="name" maxlength="80" value="{{ locked_name }}" readonly>
+            {% else %}
+            <input name="name" autocomplete="name" maxlength="80" value="{{ entered_name | default('') }}" required placeholder="请输入真实姓名">
+            {% endif %}
+        </label>
+        <div class="upload-block">
+            <div class="upload-heading">
+                <strong>正脸照片</strong>
+                <span class="upload-badge">必填</span>
+            </div>
+            <label class="upload-drop">
+                <input type="file" name="photo" accept="image/jpeg,image/png" aria-describedby="front-photo-hint" required data-preview="front-preview">
+                <span class="upload-drop-title">点击选择正脸照片</span>
+                <span class="upload-drop-meta">平视镜头，面部清晰，只拍本人</span>
+            </label>
+            <div class="preview-row" id="front-preview" hidden></div>
+            <span class="visually-hidden" id="front-photo-hint">平视镜头，确保光线均匀、脸部清晰。</span>
+        </div>
+        <div class="upload-block">
+            <div class="upload-heading">
+                <strong>多角度照片</strong>
+                <span class="upload-badge upload-badge-optional">选填，可多选</span>
+            </div>
+            <label class="upload-drop">
+                <input type="file" name="photos" accept="image/jpeg,image/png" multiple
+                       aria-describedby="angle-photo-hint photo-limit" data-max="{{ max_extra_photos }}" data-preview="angle-preview">
+                <span class="upload-drop-title">点击选择多角度照片</span>
+                <span class="upload-drop-meta">建议再拍 4 张不同角度</span>
+            </label>
+            <div class="preview-row" id="angle-preview" hidden></div>
+            <span class="secondary" id="angle-photo-hint">微向左转约 15°、微向右转约 15°、稍抬头、稍低头，每张只拍本人。</span>
+        </div>
+        <p class="secondary enroll-limit" id="photo-limit" aria-live="polite">最多再选 {{ max_extra_photos }} 张。支持 JPG、PNG。每张不超过 10 MB，总计不超过 50 MB。</p>
+        <button class="primary enroll-submit" type="submit">提交录入</button>
+    </form>
+    <script>
+        const extraPhotos = document.querySelector('input[name="photos"]');
+        const photoLimit = document.getElementById('photo-limit');
+        const limitText = photoLimit.textContent;
+        const previewUrls = [];
+
+        function clearPreviews() {
+            while (previewUrls.length) URL.revokeObjectURL(previewUrls.pop());
+        }
+
+        function renderPreview(input) {
+            const target = document.getElementById(input.dataset.preview);
+            if (!target) return;
+            target.replaceChildren();
+            const files = Array.from(input.files || []);
+            target.hidden = files.length === 0;
+            files.forEach((file) => {
+                const item = document.createElement('figure');
+                item.className = 'preview-item';
+                const img = document.createElement('img');
+                const url = URL.createObjectURL(file);
+                previewUrls.push(url);
+                img.src = url;
+                img.alt = file.name;
+                const caption = document.createElement('figcaption');
+                caption.textContent = file.name;
+                item.append(img, caption);
+                target.append(item);
+            });
+            const drop = input.closest('.upload-drop');
+            const title = drop && drop.querySelector('.upload-drop-title');
+            if (title) title.textContent = files.length ? `已选择 ${files.length} 张，点击可重新选择` : (input.name === 'photo' ? '点击选择正脸照片' : '点击选择多角度照片');
+        }
+
+        document.querySelectorAll('input[type="file"][data-preview]').forEach((input) => {
+            input.addEventListener('change', () => {
+                if (input === extraPhotos) {
+                    const count = extraPhotos.files.length;
+                    const max = Number(extraPhotos.dataset.max);
+                    const message = count > max ? `最多可追加 ${max} 张，请重新选择。` : '';
+                    extraPhotos.setCustomValidity(message);
+                    photoLimit.textContent = message || (count ? `已选择 ${count} 张多角度照片。 ` + limitText : limitText);
+                }
+                clearPreviews();
+                document.querySelectorAll('input[type="file"][data-preview]').forEach(renderPreview);
+            });
+        });
+    </script>
+    {% else %}
+    <div class="enroll-result">
+        <p class="notice notice-error" role="alert">此链接已使用、已过期或终端不可用。请向管理员领取新链接。</p>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
